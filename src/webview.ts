@@ -884,6 +884,7 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
     let hasPendingEdit = false;
     let firstPendingAt = 0;
     let focusBeforeMerge = undefined;
+    let lastEditedBlockId = "";
     const openSourceBlocks = new Set();
     let syncTimer = undefined;
     let draggingToolType = "";
@@ -1051,6 +1052,25 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
       queueSync();
     }
 
+    /** Adds below the block that was edited last, or at the end, and puts the caret in it. */
+    function addBlock(type) {
+      const after = blocks.findIndex((block) => block.id === lastEditedBlockId);
+      const index = Math.max(after < 0 ? blocks.length : after + 1, firstMovableIndex());
+      insertBlock(index, type);
+      lastEditedBlockId = blocks[index].id;
+
+      const target = pageContent.querySelectorAll(".block")[index];
+      target.scrollIntoView({ block: "nearest" });
+      const field = target.querySelector('[data-role="textContent"], [data-role="listText"], [data-role="checkText"], textarea, [data-field="url"]');
+      if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) {
+        field.focus();
+        field.select();
+      } else if (field) {
+        field.focus();
+        window.getSelection().selectAllChildren(field);
+      }
+    }
+
     function deleteBlock(index) {
       blocks = blocks.filter((_, currentIndex) => currentIndex !== index);
       render();
@@ -1145,7 +1165,7 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
 
     function renderTools() {
       toolbeltEl.innerHTML = toolTypes.map((type) => {
-        return '<button class="tool" draggable="true" data-tool-type="' + type + '" title="' + labels[type] + '">' +
+        return '<button class="tool" draggable="true" data-action="addBlock" data-tool-type="' + type + '" title="Add ' + labels[type] + ' (click or drag)">' +
           iconSvg(type) +
           '<span class="sr-only">' + labels[type] + '</span>' +
         '</button>';
@@ -1291,7 +1311,10 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
       }
 
       if (!blocks.length) {
-        pageContent.innerHTML = renderDropzone(0) + '<div class="empty-state">The canvas is empty. Drag a tool from the top bar and drop it here.</div>' + renderDropzone(0);
+        pageContent.innerHTML = renderDropzone(0) + '<div class="empty-state"><p>This file is empty. Choose what to add first.</p>' +
+          ["title", "paragraph", "list", "image", "code"].map((type) =>
+            '<button class="mini" data-action="addBlock" data-tool-type="' + type + '">' + labels[type] + '</button>').join(" ") +
+          '</div>' + renderDropzone(0);
         return;
       }
 
@@ -1546,6 +1569,11 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
         return;
       }
 
+      if (action === "addBlock") {
+        addBlock(actionTarget.dataset.toolType);
+        return;
+      }
+
       if (action === "pickImageFile") {
         const blockId = actionTarget.dataset.blockId;
         if (!blockId || !(imageFileInputEl instanceof HTMLInputElement)) {
@@ -1734,6 +1762,10 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
     }
 
     window.addEventListener("blur", flushEdits);
+    pageContent.addEventListener("focusin", (event) => {
+      const index = Number(event.target instanceof HTMLElement ? event.target.dataset.index : NaN);
+      lastEditedBlockId = blocks[index] ? blocks[index].id : lastEditedBlockId;
+    });
     // VS Code also receives every key pressed here and runs its own command for it a
     // moment later. For these keys that second run arrives after newer input and
     // destroys it, so each one is handled in exactly one place.

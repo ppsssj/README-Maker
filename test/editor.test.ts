@@ -216,6 +216,23 @@ describe.skipIf(!CHROME)("editor page", () => {
     expect(host.edits.length).toBeGreaterThan(0);
   });
 
+  it("starts an empty file with one click, ready to type", async () => {
+    await open("");
+    await page.locator(".empty-state").getByRole("button", { name: "Heading" }).click();
+    await page.keyboard.type("My project");
+    await settle();
+    expect(host.text).toBe("# My project\n");
+  });
+
+  it("adds a block below the one being edited", async () => {
+    await open("One\n\nTwo\n");
+    await page.locator(".editable.paragraph").first().click();
+    await page.evaluate(() => (document.querySelector('.tool[data-tool-type="title"]') as HTMLElement).click());
+    await page.keyboard.type("Between");
+    await settle();
+    expect(host.text).toBe("One\n\n# Between\n\nTwo\n");
+  });
+
   it("shows headings 5 and 6 at their real level", async () => {
     await open("##### Five\n\n###### Six\n");
     expect(await page.locator(".heading-level").nth(0).inputValue()).toBe("5");
