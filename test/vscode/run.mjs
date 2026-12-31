@@ -65,17 +65,23 @@ try {
   await page.keyboard.press(`${mod}+Z`);
   await page.waitForTimeout(500);
   await page.keyboard.press(`${mod}+S`);
-  await until("undo and save leave the rest of the file alone", () => {
-    const text = readFileSync(file, "utf8");
-    return text !== `# Title one${rest}` && text.endsWith(rest);
-  });
-  console.log("heading after undo:", JSON.stringify(readFileSync(file, "utf8").split("\n")[0]));
+  await until("undo brings the heading back and leaves the rest alone", onDisk(`# Title${rest}`));
+
+  // Long enough to be written to the file many times while typing goes on.
+  const long = " again, typed without a pause so that every write overlaps with new input";
+  await heading.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type(long, { delay: 35 });
+  await page.keyboard.press(`${mod}+S`);
+  await until("no character is lost while typing after undo", onDisk(`# Title${long}${rest}`));
 
   await heading.click();
   await page.keyboard.press(`${mod}+A`);
+  // VS Code also runs its own "select all" for this key, a moment later.
+  await page.waitForTimeout(500);
   await page.keyboard.type("Final");
   await page.keyboard.press(`${mod}+S`);
-  await until("editing goes on after undo", onDisk(`# Final${rest}`));
+  await until("replacing the whole heading works", onDisk(`# Final${rest}`));
 } catch (error) {
   await page.screenshot({ path: "vscode-failure.png" }).catch(() => undefined);
   throw error;
