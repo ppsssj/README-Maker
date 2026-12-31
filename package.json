@@ -62,13 +62,30 @@
     ]
   },
   "scripts": {
-    "compile": "tsc -p ./",
-    "watch": "tsc -w -p ./",
-    "lint": "tsc -p ./ --noEmit"
+    "compile": "npm run lint && npm run bundle",
+    "bundle:base": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=out/extension.js",
+    "bundle": "npm run bundle:base -- --sourcemap",
+    "watch": "npm run bundle -- --watch",
+    "lint": "tsc -p ./ --noEmit",
+    "test": "vitest run",
+    "vscode:prepublish": "npm run lint && npm run bundle:base -- --minify",
+    "test:vscode": "npm run bundle && node test/vscode/run.mjs"
   },
   "devDependencies": {
+    "@types/mdast": "^4.0.4",
     "@types/node": "^20.16.11",
     "@types/vscode": "^1.92.0",
-    "typescript": "^5.6.3"
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-frontmatter": "^2.0.1",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark": "^4.0.3",
+    "micromark-extension-frontmatter": "^2.0.0",
+    "micromark-extension-gfm": "^3.0.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^5.6.3",
+    "vitest": "^3.2.7"
   }
 }

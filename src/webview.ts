@@ -677,6 +677,60 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
       outline: none;
     }
 
+    .raw-shell {
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      overflow: hidden;
+    }
+
+    .raw-head {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 10px;
+      border-bottom: 1px solid var(--line);
+      background: var(--panel);
+      font-size: 12px;
+    }
+
+    .raw-label { font-weight: 600; }
+
+    .raw-hint {
+      flex: 1;
+      color: var(--muted);
+    }
+
+    .raw-source {
+      margin: 0;
+      padding: 12px 16px;
+      max-height: 320px;
+      overflow: auto;
+      font-family: var(--font-code);
+      font-size: 13px;
+      line-height: 1.5;
+      white-space: pre;
+    }
+
+    .raw-shell .code-editor {
+      border: none;
+      border-radius: 0;
+    }
+
+    .notice {
+      position: sticky;
+      top: 8px;
+      z-index: 20;
+      margin-bottom: 12px;
+      padding: 10px 96px 10px 14px;
+      border: 1px solid var(--vscode-inputValidation-warningBorder, var(--accent));
+      border-radius: 4px;
+      background: var(--vscode-inputValidation-warningBackground, var(--panel));
+      color: var(--vscode-inputValidation-warningForeground, var(--ink));
+    }
+
+    .notice[hidden] { display: none; }
+
     .image-preview {
       margin-top: 8px;
       overflow: hidden;
@@ -803,6 +857,7 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
       <div class="stage">
         <section class="page">
           <input id="imageFileInput" class="sr-only" type="file" accept="image/*" />
+          <div id="notice" class="notice" role="status" hidden></div>
           <div id="pageContent"></div>
         </section>
       </div>
@@ -811,7 +866,6 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
 
   <script nonce="${nonce}">
     const vscode = acquireVsCodeApi();
-    const savedState = vscode.getState() || {};
     const labels = {
       title: "Heading",
       paragraph: "Paragraph",
@@ -819,18 +873,22 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
       checklist: "Checklist",
       code: "Code",
       image: "Image",
-      divider: "Divider"
+      divider: "Divider",
+      raw: "Markdown"
     };
     const toolTypes = ["title", "paragraph", "list", "checklist", "code", "image", "divider"];
 
-    let fileName = typeof savedState.fileName === "string" ? savedState.fileName : "README.md";
-    let blocks = Array.isArray(savedState.blocks) ? normalizeBlocks(savedState.blocks) : [];
+    let fileName = "README.md";
+    let blocks = [];
+    let revision = undefined;
+    let hasPendingEdit = false;
+    let focusBeforeMerge = undefined;
+    const openSourceBlocks = new Set();
     let syncTimer = undefined;
     let draggingToolType = "";
     let hideToolbarTimer = undefined;
     let toolbarPinned = false;
     let compositionDepth = 0;
-    let pendingSyncAfterComposition = false;
     let pendingImageBlockId = "";
 
     const pageContent = document.getElementById("pageContent");
@@ -842,6 +900,7 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
     const editorHandleEl = document.getElementById("editorHandle");
     const pinButtonEl = document.getElementById("pinButton");
     const imageFileInputEl = document.getElementById("imageFileInput");
+    const noticeEl = document.getElementById("notice");
 
     function createId() {
       return "block-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
@@ -859,6 +918,11 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
         url: typeof block.url === "string" ? block.url : "",
         previewUrl: typeof block.previewUrl === "string" ? block.previewUrl : "",
         items: Array.isArray(block.items) ? block.items.map((item) => String(item)) : [],
+        ordered: block.ordered === true,
+        start: Number.isInteger(block.start) ? block.start : 1,
+        source: typeof block.source === "string" ? block.source : "",
+        label: typeof block.label === "string" ? block.label : "Markdown",
+        pinned: block.pinned === true,
         checklistItems: Array.isArray(block.checklistItems)
           ? block.checklistItems.map((item) => ({
               checked: !!item.checked,
@@ -907,22 +971,29 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
       return { id: createId(), type: "divider" };
     }
 
-    function saveState() {
-      vscode.setState({ fileName, blocks });
-    }
-
     function queueSync() {
-      saveState();
+      hasPendingEdit = true;
       window.clearTimeout(syncTimer);
       if (compositionDepth > 0) {
-        pendingSyncAfterComposition = true;
         return;
       }
 
-      pendingSyncAfterComposition = false;
-      syncTimer = window.setTimeout(() => {
-        vscode.postMessage({ type: "applyBlocks", blocks });
-      }, 120);
+      syncTimer = window.setTimeout(flushEdits, 120);
+    }
+
+    function takePendingEdit() {
+      window.clearTimeout(syncTimer);
+      const pending = hasPendingEdit && revision !== undefined;
+      hasPendingEdit = false;
+      return pending;
+    }
+
+    function flushEdits() {
+      const pending = takePendingEdit();
+      if (pending) {
+        vscode.postMessage({ type: "applyBlocks", revision, blocks });
+      }
+      return pending;
     }
 
     function isTextEditingTarget(target) {
@@ -958,7 +1029,12 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
       setToolbarVisible(toolbarPinned);
     }
 
+    function firstMovableIndex() {
+      return blocks[0]?.pinned ? 1 : 0;
+    }
+
     function insertBlock(index, type) {
+      index = Math.max(index, firstMovableIndex());
       const next = [...blocks];
       next.splice(index, 0, newBlock(type));
       blocks = next;
@@ -974,7 +1050,7 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
 
     function moveBlock(index, delta) {
       const nextIndex = index + delta;
-      if (nextIndex < 0 || nextIndex >= blocks.length) {
+      if (nextIndex < firstMovableIndex() || index < firstMovableIndex() || nextIndex >= blocks.length) {
         return;
       }
 
@@ -1013,6 +1089,7 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
     function setImageSource(blockId, url, previewUrl) {
       const index = getBlockIndexById(blockId);
       if (index < 0 || blocks[index].type !== "image") {
+        showNotice("The image was saved to " + url + ", but its block changed meanwhile. Add it again with that path.");
         return;
       }
 
@@ -1073,7 +1150,7 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
     function renderList(block, index) {
       const rows = (block.items || []).map((item, itemIndex) => {
         return '<div class="list-row">' +
-          '<div class="bullet">&bull;</div>' +
+          '<div class="bullet">' + (block.ordered ? (block.start + itemIndex) + "." : "&bull;") + '</div>' +
           '<input class="line-input" data-role="listText" data-index="' + index + '" data-item-index="' + itemIndex + '" value="' + escapeHtml(item) + '" placeholder="List item" />' +
           '<button class="mini" data-action="removeItem" data-index="' + index + '" data-item-index="' + itemIndex + '">Delete</button>' +
         '</div>';
@@ -1099,7 +1176,7 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
         '<div class="stack code-meta">' +
           '<label class="field">Language<input data-field="language" data-index="' + index + '" value="' + escapeHtml(block.language || "") + '" placeholder="bash" /></label>' +
         '</div>' +
-        '<textarea class="code-editor" data-field="code" data-index="' + index + '" placeholder="Code block">' + escapeHtml(block.code || "") + '</textarea>' +
+        '<textarea class="code-editor" data-field="code" data-index="' + index + '" placeholder="Code block">\\n' + escapeHtml(block.code || "") + '</textarea>' +
       '</div>';
     }
 
@@ -1125,10 +1202,28 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
       '</div>';
     }
 
+    function renderRaw(block, index) {
+      const editing = openSourceBlocks.has(block.id);
+      const body = editing
+        ? '<textarea class="code-editor" data-field="source" data-index="' + index + '" aria-label="' + escapeHtml(block.label) + ' Markdown source">\\n' + escapeHtml(block.source) + '</textarea>'
+        : '<pre class="raw-source">' + escapeHtml(block.source) + '</pre>';
+
+      return '<div class="raw-shell">' +
+        '<div class="raw-head">' +
+          '<span class="raw-label">' + escapeHtml(block.label) + '</span>' +
+          '<span class="raw-hint">Kept exactly as written</span>' +
+          '<button class="mini" data-action="toggleSource" data-index="' + index + '">' + (editing ? "Done" : "Edit Markdown") + '</button>' +
+          '<button class="mini" data-action="openSourceAt" data-index="' + index + '">Open in editor</button>' +
+        '</div>' +
+        body +
+      '</div>';
+    }
+
     function renderBlock(block, index) {
       const actions = '<div class="block-actions">' +
-        renderActionButton("moveUp", index, "Move block up") +
-        renderActionButton("moveDown", index, "Move block down") +
+        (block.pinned ? "" :
+          renderActionButton("moveUp", index, "Move block up") +
+          renderActionButton("moveDown", index, "Move block down")) +
         renderActionButton("deleteBlock", index, "Delete block") +
       '</div>';
 
@@ -1138,7 +1233,7 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
           '<div class="block-body">' +
             '<div class="heading-wrap">' +
               '<select class="heading-level" data-field="level" data-index="' + index + '">' +
-                [1, 2, 3, 4].map((value) => '<option value="' + value + '" ' + (value === level ? "selected" : "") + '>H' + value + '</option>').join("") +
+                [1, 2, 3, 4, 5, 6].map((value) => '<option value="' + value + '" ' + (value === level ? "selected" : "") + '>H' + value + '</option>').join("") +
               '</select>' +
               '<div class="editable heading level-' + level + '" contenteditable="true" spellcheck="false" data-role="textContent" data-index="' + index + '" data-placeholder="Heading">' + escapeHtml(block.text || "") + '</div>' +
             '</div>' +
@@ -1170,6 +1265,10 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
         return '<article class="block">' + actions + '<div class="block-body">' + renderImage(block, index) + '</div></article>';
       }
 
+      if (block.type === "raw") {
+        return '<article class="block">' + actions + '<div class="block-body">' + renderRaw(block, index) + '</div></article>';
+      }
+
       return '<article class="block">' + actions + '<div class="block-body"><hr class="divider" /></div></article>';
     }
 
@@ -1177,14 +1276,69 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
       fileNameEl.textContent = fileName;
       renderTools();
 
+      if (revision === undefined) {
+        pageContent.innerHTML = "";
+        return;
+      }
+
       if (!blocks.length) {
         pageContent.innerHTML = renderDropzone(0) + '<div class="empty-state">The canvas is empty. Drag a tool from the top bar and drop it here.</div>' + renderDropzone(0);
         return;
       }
 
       pageContent.innerHTML = blocks.map((block, index) => {
-        return renderDropzone(index) + renderBlock(block, index);
+        return (index < firstMovableIndex() ? "" : renderDropzone(index)) + renderBlock(block, index);
       }).join("") + renderDropzone(blocks.length);
+    }
+
+    function captureFocus() {
+      const target = document.activeElement;
+      if (!(target instanceof HTMLElement) || target.dataset.index === undefined || !isTextEditingTarget(target)) {
+        return undefined;
+      }
+
+      const query = ["index", "itemIndex", "role", "field"]
+        .filter((key) => target.dataset[key] !== undefined)
+        .map((key) => "[data-" + key.replace(/[A-Z]/g, (letter) => "-" + letter.toLowerCase()) + '="' + target.dataset[key] + '"]')
+        .join("");
+
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+        return { query, offset: target.selectionStart };
+      }
+
+      const selection = window.getSelection();
+      if (!selection || !selection.rangeCount) {
+        return { query, offset: 0 };
+      }
+      const before = selection.getRangeAt(0).cloneRange();
+      before.selectNodeContents(target);
+      before.setEnd(selection.focusNode, selection.focusOffset);
+      return { query, offset: before.toString().length };
+    }
+
+    function restoreFocus(saved) {
+      const target = saved && pageContent.querySelector(saved.query);
+      if (!(target instanceof HTMLElement)) {
+        return;
+      }
+
+      target.focus({ preventScroll: true });
+      if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) {
+        if (typeof saved.offset === "number") {
+          target.setSelectionRange(saved.offset, saved.offset);
+        }
+        return;
+      }
+
+      const textNode = target.firstChild;
+      if (textNode) {
+        window.getSelection().collapse(textNode, Math.min(saved.offset, textNode.textContent.length));
+      }
+    }
+
+    function showNotice(text) {
+      noticeEl.textContent = text;
+      noticeEl.hidden = !text;
     }
 
     function clearDropStates() {
@@ -1204,14 +1358,40 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
         return;
       }
 
+      if (message.type === "flush") {
+        const pending = takePendingEdit();
+        vscode.postMessage({
+          type: "flushResult",
+          requestId: message.requestId,
+          pending,
+          revision,
+          blocks: pending ? blocks : []
+        });
+        return;
+      }
+
+      if (message.type === "saveState") {
+        showNotice(message.blocked
+          ? "Not saved yet: this edit would change other parts of the document. Check for an unfinished code fence or HTML comment."
+          : "");
+        return;
+      }
+
       if (message.type !== "setDocument") {
         return;
       }
 
+      // Send what was typed on the previous version first; the extension merges it.
+      // The merged text follows in a second message, so the caret is kept for that one too.
+      const focus = focusBeforeMerge || captureFocus();
+      focusBeforeMerge = flushEdits() ? focus : undefined;
+      compositionDepth = 0;
+      openSourceBlocks.clear();
+      revision = message.revision;
       fileName = typeof message.fileName === "string" ? message.fileName : fileName;
       blocks = normalizeBlocks(Array.isArray(message.blocks) ? message.blocks : []);
-      saveState();
       render();
+      restoreFocus(focus);
     });
 
     revealZoneEl.addEventListener("mouseenter", () => setToolbarVisible(true));
@@ -1374,6 +1554,21 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
         return;
       }
 
+      if (action === "toggleSource") {
+        const blockId = blocks[index].id;
+        if (!openSourceBlocks.delete(blockId)) {
+          openSourceBlocks.add(blockId);
+        }
+        render();
+        return;
+      }
+
+      if (action === "openSourceAt") {
+        flushEdits();
+        vscode.postMessage({ type: "openSource", blockId: blocks[index].id });
+        return;
+      }
+
       if (action === "deleteBlock") {
         deleteBlock(index);
         return;
@@ -1413,7 +1608,7 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
       }
 
       compositionDepth = Math.max(0, compositionDepth - 1);
-      if (compositionDepth === 0 && pendingSyncAfterComposition) {
+      if (compositionDepth === 0 && hasPendingEdit) {
         queueSync();
       }
     });
@@ -1473,14 +1668,17 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
     });
 
     document.getElementById("copyButton").addEventListener("click", () => {
+      flushEdits();
       vscode.postMessage({ type: "copyMarkdown" });
     });
 
     document.getElementById("sourceButton").addEventListener("click", () => {
+      flushEdits();
       vscode.postMessage({ type: "openSource" });
     });
 
     document.getElementById("previewButton").addEventListener("click", () => {
+      flushEdits();
       vscode.postMessage({ type: "openPreview" });
     });
 
@@ -1525,6 +1723,11 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
 
       return /\\.(png|jpe?g|gif|webp|svg|bmp|ico)$/i.test(file.name || "");
     }
+
+    window.addEventListener("blur", flushEdits);
+    ["keydown", "mousedown"].forEach((type) => {
+      window.addEventListener(type, () => { focusBeforeMerge = undefined; }, true);
+    });
 
     syncToolbarPinnedUi();
     render();

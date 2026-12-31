@@ -103,6 +103,15 @@ The project is currently in an experimental prototype stage.
 - A hidden top toolbar appears on hover and exposes drag-based editing tools
 - The edited content stays synchronized with the underlying `.md` document
 
+## How Your File Is Kept Safe
+
+The Markdown file stays the source of truth. Readme Maker writes back only the part you edited:
+
+- Blocks you did not touch keep their original text, including spacing and list markers
+- Before writing, the result is parsed again. If an edit would change other blocks, it is held back and the editor tells you
+- Tables, HTML, quotes, nested lists, footnotes and front matter appear as protected cards. You can move or delete them, or choose **Edit Markdown**
+- If the file changes elsewhere while you type, both changes are kept. If they touch the same text, the outside change stays and you can copy yours
+
 ## Development
 
 1. Install dependencies
@@ -116,6 +125,8 @@ The project is currently in an experimental prototype stage.
 5. Launch the WYSIWYG view
    - Press `Ctrl+Shift+V`
    - Or run `Readme Maker: Open WYSIWYG Preview`
+
+Run the tests with `npm test` (the editor tests need Chrome) and `npm run test:vscode` (downloads VS Code).
 
 The current MVP opens the Markdown document itself in a custom WYSIWYG editor and keeps the `.md` source synchronized.
 
