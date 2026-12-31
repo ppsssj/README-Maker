@@ -205,6 +205,11 @@ class ReadmeWysiwygEditorProvider implements vscode.CustomTextEditorProvider {
         return;
       }
 
+      if (message.type === "undo" || message.type === "redo") {
+        await vscode.commands.executeCommand(message.type);
+        return;
+      }
+
       if (message.type === "openPreview") {
         await vscode.commands.executeCommand("markdown.showPreviewToSide", document.uri);
       }

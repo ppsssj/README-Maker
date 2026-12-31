@@ -20,7 +20,7 @@ class Position { constructor(public line: number, public character: number) {} }
 class Range { constructor(public start: Position, public end: Position) {} }
 
 const host = {
-  text: "", eol: 1, edits: [] as Array<{ range: Range; text: string }>, warnings: [] as string[], clipboard: "",
+  text: "", eol: 1, edits: [] as Array<{ range: Range; text: string }>, warnings: [] as string[], clipboard: "", commands: [] as string[],
   onChange: [] as Listener[], onSave: [] as Listener[], provider: undefined as any, delay: 0,
   replace(range: Range, text: string) {
     const lines = this.text.split(/\r?\n/);
@@ -51,7 +51,7 @@ const vscode = {
   TextEdit: { replace: (range: Range, text: string) => ({ range, text }) },
   WorkspaceEdit: class { range!: Range; text!: string; replace(_: unknown, range: Range, text: string) { this.range = range; this.text = text; } },
   Uri: { file: uri, joinPath: (base: any, ...parts: string[]) => uri(join(base.fsPath, ...parts)), parse: uri },
-  commands: { registerCommand: () => ({}), executeCommand: async () => undefined },
+  commands: { registerCommand: () => ({}), executeCommand: async (name: string) => { host.commands.push(`${name}: ${host.text}`); } },
   env: { clipboard: { writeText: async (text: string) => { host.clipboard = text; } } },
   window: {
     registerCustomEditorProvider: (_: string, provider: unknown) => { host.provider = provider; return {}; },
@@ -187,6 +187,33 @@ describe.skipIf(!CHROME)("editor page", () => {
     await page.keyboard.type("?");
     await settle();
     expect(host.text).toBe("One?\n");
+  });
+
+  it("handles select all itself, so VS Code does not select again over new input", async () => {
+    await open("Title\n");
+    await page.evaluate(() => window.addEventListener("keydown", (event) => { (window as any).__seen = [...((window as any).__seen ?? []), event.key]; }));
+    await page.locator(".editable.paragraph").click();
+    await page.keyboard.press("Control+A");
+    await page.keyboard.type("x");
+    await settle();
+    expect(host.text).toBe("x\n");
+    expect(await page.evaluate(() => (window as any).__seen)).toEqual(["Control", "x"]);
+  });
+
+  it("writes pending input before undo and redo", async () => {
+    await open("One\n");
+    host.commands.length = 0;
+    await typeAtEnd(".editable.paragraph", " two");
+    await page.keyboard.press("Control+Z");
+    await settle();
+    expect(host.commands).toEqual(["undo: One two\n"]);
+  });
+
+  it("writes to the document while typing goes on without a pause", async () => {
+    await open("One\n");
+    await typeAtEnd(".editable.paragraph", "");
+    await page.keyboard.type("x".repeat(30), { delay: 60 });
+    expect(host.edits.length).toBeGreaterThan(0);
   });
 
   it("shows headings 5 and 6 at their real level", async () => {

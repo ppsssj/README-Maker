@@ -882,6 +882,7 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
     let blocks = [];
     let revision = undefined;
     let hasPendingEdit = false;
+    let firstPendingAt = 0;
     let focusBeforeMerge = undefined;
     const openSourceBlocks = new Set();
     let syncTimer = undefined;
@@ -971,14 +972,22 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
       return { id: createId(), type: "divider" };
     }
 
+    // Written after a short pause, or once a second while typing goes on without one.
+    const SYNC_DELAY_MS = 120;
+    const SYNC_LIMIT_MS = 1000;
+
     function queueSync() {
+      if (!hasPendingEdit) {
+        firstPendingAt = Date.now();
+      }
       hasPendingEdit = true;
       window.clearTimeout(syncTimer);
       if (compositionDepth > 0) {
         return;
       }
 
-      syncTimer = window.setTimeout(flushEdits, 120);
+      const limit = Math.max(0, firstPendingAt + SYNC_LIMIT_MS - Date.now());
+      syncTimer = window.setTimeout(flushEdits, Math.min(SYNC_DELAY_MS, limit));
     }
 
     function takePendingEdit() {
@@ -1725,6 +1734,34 @@ export function getEditorHtml(webview: vscode.Webview, logoUri: string): string 
     }
 
     window.addEventListener("blur", flushEdits);
+    // VS Code also receives every key pressed here and runs its own command for it a
+    // moment later. For these keys that second run arrives after newer input and
+    // destroys it, so each one is handled in exactly one place.
+    window.addEventListener("keydown", (event) => {
+      if (event.isComposing || event.altKey || !(event.ctrlKey || event.metaKey)) {
+        return;
+      }
+
+      // keyCode, because event.key is a Hangul letter when a Korean keyboard is active.
+      const isSelectAll = event.keyCode === 65 && !event.shiftKey && isTextEditingTarget(event.target);
+      const isUndo = event.keyCode === 90 && !event.shiftKey;
+      const isRedo = (event.keyCode === 90 && event.shiftKey) || (event.keyCode === 89 && !event.shiftKey);
+
+      if (isSelectAll) {
+        // The browser has already selected the field; VS Code must not select again.
+        event.stopImmediatePropagation();
+        return;
+      }
+
+      if (isUndo || isRedo) {
+        // The document owns the undo history. What was just typed has to reach it first.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        flushEdits();
+        vscode.postMessage({ type: isUndo ? "undo" : "redo" });
+      }
+    }, true);
+
     ["keydown", "mousedown"].forEach((type) => {
       window.addEventListener(type, () => { focusBeforeMerge = undefined; }, true);
     });

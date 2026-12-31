@@ -1,4 +1,4 @@
-// Drives a real VS Code window: open, type, save, undo. Usage: npm run test:vscode
+// Drives a real VS Code window with keyboard input. Usage: npm run test:vscode
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -75,13 +75,58 @@ try {
   await page.keyboard.press(`${mod}+S`);
   await until("no character is lost while typing after undo", onDisk(`# Title${long}${rest}`));
 
+  // VS Code runs its own "select all" for this key about 50 ms later. Typing in that gap must survive.
+  for (const gap of [0, 10, 20, 30, 40, 50, 60, 80]) {
+    await heading.click();
+    await page.keyboard.press(`${mod}+A`);
+    await page.waitForTimeout(gap);
+    await page.keyboard.type("Final", { delay: 12 });
+    await page.waitForTimeout(300);
+    assert.equal(await heading.innerText(), "Final", `typing ${gap} ms after select all`);
+  }
+  await page.keyboard.press(`${mod}+S`);
+  await until("typing right after select all loses nothing", onDisk(`# Final${rest}`));
+
+  await page.keyboard.press("End");
+  await page.keyboard.type(" one");
+  await page.waitForTimeout(500);
+  await page.keyboard.type(" two");
+  await page.keyboard.press(`${mod}+Z`);
+  await until("undo right after typing takes back only the last input", async () => (await heading.innerText()) === "Final one");
+  await page.keyboard.press(process.platform === "darwin" ? "Meta+Shift+Z" : "Control+Y");
+  await until("redo brings it back", async () => (await heading.innerText()) === "Final one two");
+  assert.equal(await page.locator(".notification-toast").count(), 0, "no conflict warning");
+
+  // Korean composition through Chromium's input method interface, syllable by syllable.
+  const ime = await page.context().newCDPSession(editor).catch(() => page.context().newCDPSession(page));
+  const compose = async (...steps) => {
+    for (const text of steps) {
+      await ime.send("Input.imeSetComposition", { text, selectionStart: text.length, selectionEnd: text.length });
+      await page.waitForTimeout(25);
+    }
+  };
+  const commit = (text) => ime.send("Input.insertText", { text });
   await heading.click();
   await page.keyboard.press(`${mod}+A`);
-  // VS Code also runs its own "select all" for this key, a moment later.
-  await page.waitForTimeout(500);
-  await page.keyboard.type("Final");
+  await compose("ㅎ", "하", "한");
   await page.keyboard.press(`${mod}+S`);
-  await until("replacing the whole heading works", onDisk(`# Final${rest}`));
+  await until("saving while a syllable is being composed includes it", onDisk(`# 한${rest}`));
+  await commit("한");
+  for (const steps of [["ㄱ", "그", "글"], ["ㅇ", "이", "입"], ["ㄹ", "려", "력"]]) {
+    await compose(...steps);
+    await commit(steps.at(-1));
+  }
+  await page.keyboard.press(`${mod}+S`);
+  await until("continuous Korean input and an immediate save keep every syllable", onDisk(`# 한글입력${rest}`));
+
+  writeFileSync(file, `# 한글입력${rest}\nOutside\n`);
+  await until("a change on disk shows up", async () =>
+    (await editor.locator(".editable.paragraph").allInnerTexts()).includes("Outside"));
+  await heading.click();
+  await page.keyboard.press("End");
+  await page.keyboard.type("!");
+  await page.keyboard.press(`${mod}+S`);
+  await until("editing goes on after an outside change", onDisk(`# 한글입력!${rest}\nOutside\n`));
 } catch (error) {
   await page.screenshot({ path: "vscode-failure.png" }).catch(() => undefined);
   throw error;
