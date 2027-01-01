@@ -1,12 +1,12 @@
 {
   "name": "readme-maker",
   "displayName": "Readme Maker",
-  "description": "Build polished README files with a block-based authoring workflow inside VS Code.",
-  "version": "0.0.2",
+  "description": "Write your README the way it looks on GitHub. Edit text, tables, lists and images in place, and keep a clean Markdown file.",
+  "version": "0.1.0",
   "publisher": "ppsssj",
   "license": "MIT",
   "author": "ppsssj",
-  "icon": "assets/logo3.png",
+  "icon": "assets/icon.png",
   "repository": {
     "type": "git",
     "url": "https://github.com/ppsssj/README-Maker.git"
@@ -26,7 +26,9 @@
     "markdown",
     "documentation",
     "editor",
-    "blocks"
+    "wysiwyg",
+    "github",
+    "table"
   ],
   "activationEvents": [
     "onCommand:readmeMaker.openWysiwyg",
@@ -61,7 +63,7 @@
     "customEditors": [
       {
         "viewType": "readmeMaker.wysiwygReadme",
-        "displayName": "Readme Maker WYSIWYG",
+        "displayName": "Readme Maker",
         "selector": [
           {
             "filenamePattern": "*.md"
