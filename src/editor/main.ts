@@ -17,9 +17,10 @@ import { $nodeSchema, $prose, $view } from "@milkdown/kit/utils";
 import { align } from "./align";
 import type { Block, EditedBlock } from "../markdown";
 import { Codec } from "./codec";
-import { currentBlock, headingToText, insertElement, leaveBlock, moveBlock } from "./commands";
+import { blockPosition, currentBlock, enterAfterTitle, headingToText, insertElement, leaveBlock, moveBlock } from "./commands";
 import { BlockHandle, completeUrl, SelectionBar, SlashMenu } from "./menus";
 import { t } from "./text";
+import { Toolbar } from "./toolbar";
 import { CodeView, ImageView, ProtectedView, ViewTools } from "./views";
 import "./style.css";
 
@@ -35,6 +36,7 @@ let codec: Codec;
 let slash: SlashMenu;
 let bar: SelectionBar;
 let handle: BlockHandle;
+let toolbar: Toolbar;
 
 let revision: number | undefined;
 /** The file as it was last received: every block with the node made from it. */
@@ -48,7 +50,7 @@ let firstPendingAt = 0;
 let pending = false;
 let bases = { document: "", root: "" };
 let nextImage = 1;
-const waitingImages = new Map<string, { position: number; replace: boolean }>();
+const waitingImages = new Map<string, { position: number; replace: boolean; below: boolean }>();
 
 const notice = document.getElementById("notice") as HTMLElement;
 
@@ -143,6 +145,9 @@ function setDocument(message: DocumentMessage): void {
 
   if (first) {
     document.body.classList.remove("loading");
+    // The buttons work at the caret, so it starts where the reader is looking.
+    const { doc: opened } = view.state;
+    view.dispatch(view.state.tr.setSelection(Selection.findFrom(opened.resolve(0), 1, true) ?? Selection.atStart(opened)));
     if (!nodes.length) {
       view.focus();
     }
@@ -150,7 +155,8 @@ function setDocument(message: DocumentMessage): void {
 }
 
 function emptyDocument(): Node[] {
-  return [view.state.schema.nodes.heading.create({ level: 1 })];
+  const { heading, paragraph } = view.state.schema.nodes;
+  return [heading.create({ level: 1 }), paragraph.create()];
 }
 
 /** Replaces only what differs, block by block, so the caret and the scroll position stay put. */
@@ -250,22 +256,22 @@ function resolveUrl(value: string): string {
   return url.startsWith("/") ? bases.root + url.slice(1) : bases.document + url.replace(/^\.\//, "");
 }
 
-function pickImage(): void {
+function pickImage(below = false): void {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = "image/*";
-  input.addEventListener("change", () => importImages([...(input.files ?? [])]));
+  input.addEventListener("change", () => importImages([...(input.files ?? [])], undefined, below));
   input.click();
 }
 
-function importImages(files: File[], position = view.state.selection.from): boolean {
+function importImages(files: File[], position = view.state.selection.from, below = false): boolean {
   const images = files.filter((file) => file.type.startsWith("image/"));
   const { selection } = view.state;
-  const replace = selection instanceof NodeSelection && selection.node.type.name === "image";
+  const replace = !below && selection instanceof NodeSelection && selection.node.type.name === "image";
   images.forEach((file) => {
     const blockId = `image-${nextImage}`;
     nextImage += 1;
-    waitingImages.set(blockId, { position, replace });
+    waitingImages.set(blockId, { position, replace, below });
     const reader = new FileReader();
     reader.addEventListener("load", () => {
       vscode.postMessage({ type: "importImageFile", blockId, fileName: file.name, dataUrl: reader.result });
@@ -293,7 +299,20 @@ function placeImage(blockId: string, src: string): void {
   const $at = doc.resolve(at);
   const insideText = $at.parentOffset > 0 && $at.parentOffset < $at.parent.content.size;
   const nested = $at.depth > 1;
-  if ($at.parent.inlineContent && !$at.parent.type.spec.code && $at.parent.content.size > 0 && (insideText || nested)) {
+  if (target.below) {
+    const index = Math.min($at.index(0), doc.childCount - 1);
+    const line = doc.child(index);
+    const end = blockPosition(view, index) + line.nodeSize;
+    const empty = line.type === schema.nodes.paragraph && line.content.size === 0;
+    const tr = view.state.tr.replaceWith(empty ? end - line.nodeSize : end, end, schema.nodes.paragraph.create(null, image));
+    const after = tr.mapping.map(end);
+    const next = tr.doc.nodeAt(after);
+    if (next?.type !== schema.nodes.paragraph || next.content.size > 0) {
+      tr.insert(after, schema.nodes.paragraph.create());
+    }
+    view.dispatch(tr.setSelection(TextSelection.create(tr.doc, after + 1)).scrollIntoView());
+    view.focus();
+  } else if ($at.parent.inlineContent && !$at.parent.type.spec.code && $at.parent.content.size > 0 && (insideText || nested)) {
     view.dispatch(view.state.tr.insert(at, image));
   } else {
     view.dispatch(view.state.tr.setSelection(Selection.near($at)));
@@ -340,9 +359,10 @@ const placeholders = new Plugin({
           return;
         }
         const here = selection.empty && selection.$from.index(0) === index;
+        const fresh = index === doc.childCount - 1 && index < 2;
         const text = node.type.name === "heading"
-          ? t.titlePlaceholder
-          : here || doc.childCount === 1 ? t.textPlaceholder : "";
+          ? index === 0 ? t.titlePlaceholder : t.headingPlaceholder
+          : here || fresh ? t.textPlaceholder : "";
         if (text) {
           decorations.push(Decoration.node(offset, offset + node.nodeSize, { class: "placeholder", "data-placeholder": text }));
         }
@@ -364,6 +384,9 @@ const behaviour = new Plugin({
       }
       if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
         (event.key === "ArrowDown" || event.key === "Enter") && leaveBlock(view, event.key)) {
+        return true;
+      }
+      if (event.key === "Enter" && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.isComposing && enterAfterTitle(view)) {
         return true;
       }
       if (event.key === "Backspace" && !event.ctrlKey && !event.metaKey && headingToText(view)) {
@@ -441,6 +464,9 @@ async function start(): Promise<void> {
       ctx.update(editorViewOptionsCtx, (options) => ({
         ...options,
         attributes: { spellcheck: "false", "aria-label": "README" },
+        // Keeps the caret from hiding behind the toolbar.
+        scrollThreshold: { top: 60, right: 0, bottom: 20, left: 0 },
+        scrollMargin: { top: 70, right: 5, bottom: 40, left: 5 },
         dispatchTransaction(this: EditorView, tr) {
           this.updateState(this.state.apply(tr));
           if (tr.docChanged) {
@@ -451,9 +477,8 @@ async function start(): Promise<void> {
           }
           slash?.update();
           bar?.update();
-          if (tr.docChanged) {
-            handle?.hide();
-          }
+          toolbar?.update();
+          handle?.rest(tr.docChanged);
         }
       }));
     })
@@ -474,9 +499,12 @@ async function start(): Promise<void> {
   editor.action((ctx: Ctx) => {
     view = ctx.get(editorViewCtx);
     codec = new Codec(ctx);
-    slash = new SlashMenu(view, ctx, pickImage);
-    bar = new SelectionBar(view, ctx, { pickImage, openLink });
-    handle = new BlockHandle(view, ctx, pickImage);
+    slash = new SlashMenu(view, ctx, () => pickImage());
+    bar = new SelectionBar(view, ctx, { pickImage: () => pickImage(), openLink });
+    handle = new BlockHandle(view, ctx, () => pickImage());
+    toolbar = new Toolbar(document.getElementById("toolbar") as HTMLElement, view, ctx, {
+      pickImage: () => pickImage(true), editLink: () => { bar.editLink(); }
+    });
   });
   listen();
   vscode.postMessage({ type: "ready" });
@@ -512,9 +540,10 @@ function listen(): void {
 
   window.addEventListener("blur", () => { flush(); });
   window.addEventListener("focus", () => { bar.update(); });
+  view.dom.addEventListener("focus", () => { handle.rest(); });
   view.dom.addEventListener("blur", () => {
     slash.close();
-    window.setTimeout(() => bar.update());
+    window.setTimeout(() => { bar.update(); handle.rest(); });
   });
   window.addEventListener("scroll", () => { bar.update(); slash.update(); }, { passive: true });
 

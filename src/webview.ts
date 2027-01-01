@@ -17,7 +17,10 @@ export function getEditorHtml(webview: vscode.Webview, extensionRoot: vscode.Uri
   <link rel="stylesheet" href="${file("editor.css")}" />
 </head>
 <body class="loading">
-  <div id="notice" class="notice" role="status" hidden></div>
+  <div id="top">
+    <div id="toolbar"></div>
+    <div id="notice" class="notice" role="status" hidden></div>
+  </div>
   <div id="editor"></div>
   <script nonce="${nonce}" src="${file("editor.js")}"></script>
 </body>

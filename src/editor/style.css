@@ -232,6 +232,7 @@ span[data-type="html"] { color: var(--muted); font-family: var(--code-font); fon
 }
 .menu-item:hover { background: var(--vscode-list-hoverBackground, var(--soft)); }
 .menu-item[aria-selected="true"] { background: var(--vscode-list-activeSelectionBackground, var(--soft)); color: var(--vscode-list-activeSelectionForeground, inherit); }
+.menu-item.active { font-weight: 600; }
 .menu-icon { width: 24px; color: var(--muted); text-align: center; }
 .menu-title { padding: 6px 8px 2px; color: var(--muted); font-size: 11px; }
 .bar { display: flex; align-items: center; gap: 2px; max-width: calc(100vw - 16px); }
@@ -265,10 +266,41 @@ span[data-type="html"] { color: var(--muted); font-family: var(--code-font); fon
 }
 button:focus-visible, input:focus-visible, textarea:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
 
+#top { position: sticky; z-index: 8; top: 0; background: var(--vscode-editor-background); }
+#toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  padding: 5px 12px 5px 0;
+  overflow: hidden;
+  border-bottom: 1px solid var(--line);
+}
+/* The line before the first group of a row falls outside the bar. */
+.tools { display: flex; align-items: center; gap: 1px; margin-left: -1px; padding: 0 7px 0 8px; border-left: 1px solid var(--line); }
+.tool {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: 13px/1 var(--vscode-font-family);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.tool:hover:not(:disabled) { background: var(--vscode-toolbar-hoverBackground, var(--soft)); }
+.tool.active { background: var(--vscode-inputOption-activeBackground, var(--soft)); color: var(--vscode-inputOption-activeForeground, inherit); }
+.tool:disabled { opacity: 0.4; cursor: default; }
+.tool svg { flex: none; }
+.style { justify-content: space-between; min-width: 104px; }
+@media (max-width: 760px) { .tool:not(.style) .tool-label { display: none; } }
+
 .notice {
-  position: sticky;
-  z-index: 8;
-  top: 0;
   padding: 8px 16px;
   border-bottom: 1px solid var(--vscode-inputValidation-warningBorder);
   background: var(--vscode-inputValidation-warningBackground, var(--panel));

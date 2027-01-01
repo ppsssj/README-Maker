@@ -221,6 +221,98 @@ describe.skipIf(!CHROME)("editor page", () => {
       expect(host.text).toBe("# My project\n\nWhat it does.\n");
     });
 
+    it("writes a whole README with the buttons alone", async () => {
+      await open("");
+      const tool = (name: string) => page.getByRole("toolbar").getByRole("button", { name, exact: false });
+      const style = async (name: string) => {
+        await tool("Text or heading").click();
+        await page.getByRole("menuitem", { name }).click();
+      };
+      await page.keyboard.type("Timer");
+      await click(paragraph());
+      await page.keyboard.type("A ");
+      await tool("Bold").click();
+      await page.keyboard.type("quiet");
+      await tool("Bold").click();
+      await page.keyboard.type(" timer.");
+      await press("Enter");
+      await style("Heading 2");
+      await page.keyboard.type("Start");
+      await tool("Code block").click();
+      await page.keyboard.type("npm i");
+      await tool("Bulleted list").click();
+      await page.keyboard.type("one");
+      await press("Enter");
+      await page.keyboard.type("two");
+      await tool("Table").click();
+      await page.keyboard.type("Key");
+      await press("Tab");
+      await page.keyboard.type("Use");
+      await tool("Checklist").click();
+      await page.keyboard.type("todo");
+      await tool("Divider").click();
+      await page.keyboard.type("Docs");
+      await tool("Link").click();
+      await page.keyboard.type("example.com");
+      await press("Enter");
+      await settle();
+      expect(host.text.replace(/ +\|/g, " |").replace(/-+ \|/g, "- |")).toBe([
+        "# Timer", "A **quiet** timer.", "## Start", "```\nnpm i\n```", "- one\n- two",
+        "| Key | Use |\n| - | - |\n| | |\n| | |", "- [ ] todo", "---", "[Docs](https://example.com)\n"
+      ].join("\n\n"));
+    });
+
+    it("never turns a title, a table or code into a list, and turns a list back into text", async () => {
+      await open("# A\n\nText\n");
+      const list = page.getByRole("toolbar").getByRole("button", { name: "Bulleted list" });
+      await click(page.locator("h1"));
+      await list.click();
+      await page.keyboard.type("x");
+      await settle();
+      expect(host.text).toBe("# A\n\n- x\n\nText\n");
+      await click(paragraph());
+      await list.click();
+      expect(await list.getAttribute("class")).toContain("active");
+      await list.click();
+      await settle();
+      expect(host.text).toBe("# A\n\n- x\n\nText\n");
+      await paragraph().click({ clickCount: 3 });
+      await page.getByRole("toolbar").getByRole("button", { name: "Checklist" }).click();
+      await settle();
+      expect(host.text).toContain("- [ ] Text\n");
+    });
+
+    it("adds a block below from the + button without typing into the text", async () => {
+      await open("One\n\nTwo\n");
+      await paragraph().hover();
+      await page.getByRole("button", { name: "Add below" }).click();
+      await settle();
+      expect(host.text).toBe("One\n\nTwo\n");
+      await page.getByRole("menuitem", { name: "Heading 2" }).click();
+      await page.keyboard.type("H");
+      await settle();
+      expect(host.text).toBe("One\n\n## H\n\nTwo\n");
+    });
+
+    it("adds to the top of a file that was just opened, not to its unseen end", async () => {
+      await open("# A\n\nOne\n\nTwo\n");
+      await page.getByRole("toolbar").getByRole("button", { name: "Divider" }).click();
+      await settle();
+      expect(host.text).toBe("# A\n\n---\n\nOne\n\nTwo\n");
+    });
+
+    it("keeps the caret clear of the toolbar", async () => {
+      await open(Array.from({ length: 80 }, (_, i) => `Line ${i}`).join("\n\n"));
+      await click(paragraph(40));
+      for (let i = 0; i < 30; i += 1) {
+        await press("ArrowUp");
+      }
+      await settle();
+      const line = await paragraph(10).boundingBox();
+      const top = await page.locator("#top").boundingBox();
+      expect(line!.y).toBeGreaterThanOrEqual(top!.y + top!.height);
+    });
+
     it("adds a list, a nested item and a table from the / menu", async () => {
       await open("# A\n");
       await page.locator("h1").click();
@@ -245,7 +337,7 @@ describe.skipIf(!CHROME)("editor page", () => {
       await open("Read this\n");
       await paragraph().dblclick({ position: { x: 50, y: 10 } });
       await press("Control+B");
-      await page.getByRole("button", { name: /^Link/ }).click();
+      await page.locator(".bar").getByRole("button", { name: /^Link/ }).click();
       await page.keyboard.type("example.com/docs");
       await press("Enter");
       await settle();

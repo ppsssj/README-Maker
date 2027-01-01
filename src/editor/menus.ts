@@ -7,7 +7,7 @@ import { NodeSelection, TextSelection } from "@milkdown/kit/prose/state";
 import { isInTable } from "@milkdown/kit/prose/tables";
 import type { EditorView } from "@milkdown/kit/prose/view";
 import {
-  addBelow, applyKind, BlockKind, blockPosition, moveBlock, removeBlock, removeTableColumn, removeTableRow, selectBlock
+  applyKind, BlockKind, blockPosition, currentBlock, goBelow, moveBlock, removeBlock, removeTableColumn, removeTableRow, selectBlock
 } from "./commands";
 import { t } from "./text";
 import { element } from "./views";
@@ -34,9 +34,11 @@ const KINDS: KindItem[] = [
   { kind: "divider", icon: "―", label: t.divider, words: "divider line hr 구분선 줄" }
 ];
 
+export const STYLES = KINDS.slice(0, 4);
+
 const SLASH = /(?:^|\s)\/([^\s/]{0,12})$/;
 
-function button(label: string, title: string, run: () => void, className = "mini"): HTMLButtonElement {
+export function button(label: string, title: string, run: () => void, className = "mini"): HTMLButtonElement {
   const node = element("button", className, label);
   node.type = "button";
   node.title = title;
@@ -47,15 +49,111 @@ function button(label: string, title: string, run: () => void, className = "mini
   return node;
 }
 
+export function toggle(view: EditorView, mark: string): void {
+  toggleMark(view.state.schema.marks[mark])(view.state, view.dispatch);
+  view.focus();
+}
+
+/** Lights up the buttons of the formatting at the caret, or what the next letter will have. */
+export function markActive(view: EditorView, root: HTMLElement): void {
+  const { selection, doc, storedMarks, schema } = view.state;
+  root.querySelectorAll<HTMLElement>("[data-mark]").forEach((node) => {
+    const type = schema.marks[node.dataset.mark ?? ""];
+    node.classList.toggle("active", selection.empty
+      ? Boolean(type.isInSet(storedMarks ?? selection.$from.marks()))
+      : doc.rangeHasMark(selection.from, selection.to, type));
+  });
+}
+
+/** Floating elements stay below the toolbar. */
+const ceiling = (): number => (document.getElementById("top")?.getBoundingClientRect().bottom ?? 0) + 4;
+
+interface MenuRow {
+  icon: string;
+  label: string;
+  run: () => void;
+  active?: boolean;
+}
+
+/** A list of choices next to the button that opened it. */
+export class PopupMenu {
+  private readonly dom = element("div", "menu");
+  private anchor: HTMLElement | undefined;
+
+  public constructor(private readonly view: EditorView) {
+    this.dom.hidden = true;
+    this.dom.setAttribute("role", "menu");
+    document.body.append(this.dom);
+    document.addEventListener("mousedown", (event) => {
+      const target = event.target as globalThis.Node;
+      if (!this.dom.contains(target) && !this.anchor?.contains(target)) {
+        this.close();
+      }
+    });
+    document.addEventListener("scroll", (event) => {
+      if (event.target !== this.dom) {
+        this.close();
+      }
+    }, true);
+    this.dom.addEventListener("keydown", (event) => this.move(event));
+  }
+
+  public get open(): boolean {
+    return !this.dom.hidden;
+  }
+
+  public close(): void {
+    this.dom.hidden = true;
+  }
+
+  public toggle(anchor: HTMLElement, rows: Array<MenuRow | string>): void {
+    if (this.open && this.anchor === anchor) {
+      this.close();
+      this.view.focus();
+      return;
+    }
+    this.anchor = anchor;
+    this.dom.replaceChildren(...rows.map((row) => {
+      if (typeof row === "string") {
+        return element("div", "menu-title", row);
+      }
+      const node = button("", row.label, () => { this.close(); row.run(); }, "menu-item");
+      node.setAttribute("role", "menuitem");
+      node.classList.toggle("active", Boolean(row.active));
+      node.append(element("span", "menu-icon", row.icon), element("span", "", row.label));
+      return node;
+    }));
+    const box = anchor.getBoundingClientRect();
+    place(this.dom, box.left, box.top, box.bottom, false);
+    this.dom.querySelector<HTMLElement>(".menu-item")?.focus({ preventScroll: true });
+  }
+
+  private move(event: KeyboardEvent): void {
+    const items = [...this.dom.querySelectorAll<HTMLElement>(".menu-item")];
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      items[(at + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
+    } else if (event.key === "Escape" || event.key === "Tab") {
+      event.preventDefault();
+      this.close();
+      this.view.focus();
+    }
+  }
+}
+
 /** Keeps a floating element inside the window, below its anchor when there is no room above. */
 function place(node: HTMLElement, left: number, top: number, bottom: number, above: boolean): void {
   node.hidden = false;
+  // A long list shrinks to the room there is, and scrolls.
+  const room = Math.max(window.innerHeight - bottom, top - ceiling()) - 12;
+  node.style.maxHeight = `${Math.max(120, Math.min(320, room))}px`;
   const box = node.getBoundingClientRect();
-  const fitsAbove = top - box.height - 6 > 0;
+  const fitsAbove = top - box.height - 6 > ceiling();
   const fitsBelow = bottom + box.height + 6 < window.innerHeight;
   const y = above ? (fitsAbove ? top - box.height - 6 : bottom + 6) : (fitsBelow || !fitsAbove ? bottom + 6 : top - box.height - 6);
   node.style.left = `${Math.max(8, Math.min(left, window.innerWidth - box.width - 8))}px`;
-  node.style.top = `${Math.max(4, y)}px`;
+  node.style.top = `${Math.max(ceiling(), y)}px`;
 }
 
 /** The list that opens with "/" or the + button. */
@@ -194,7 +292,7 @@ export class SelectionBar {
     }
     if (selection instanceof TextSelection && !selection.empty && !selection.$from.parent.type.spec.code) {
       this.show("format", () => this.formatControls());
-      this.markActive();
+      markActive(this.view, this.dom);
       return this.at(selection.from, selection.to);
     }
     const link = this.linkAtCaret();
@@ -208,7 +306,15 @@ export class SelectionBar {
         (this.view.domAtPos(selection.from).node as HTMLElement).closest?.("table");
       const box = table?.getBoundingClientRect();
       if (box) {
-        place(this.dom, box.left, box.top, box.bottom, false);
+        this.dom.hidden = false;
+        const beside = box.right + this.dom.offsetWidth + 20 < window.innerWidth && box.top > ceiling();
+        if (beside) {
+          // Next to the table it covers no text.
+          this.dom.style.left = `${box.right + 12}px`;
+          this.dom.style.top = `${box.top}px`;
+        } else {
+          place(this.dom, box.left, box.top, box.bottom, false);
+        }
         return;
       }
     }
@@ -217,12 +323,11 @@ export class SelectionBar {
 
   public editLink(): boolean {
     const { selection, schema } = this.view.state;
-    const link = this.linkAtCaret();
-    if (selection.empty && !link) {
+    if (selection instanceof NodeSelection || selection.$from.parent.type.spec.code) {
       return false;
     }
-    const from = link && selection.empty ? link.from : selection.from;
-    const to = link && selection.empty ? link.to : selection.to;
+    const link = this.linkAtCaret();
+    const { from, to } = selection.empty ? link ?? this.wordAtCaret() : selection;
     const input = element("input", "link-input");
     input.placeholder = t.linkPlaceholder;
     input.value = String(link?.mark.attrs.href ?? "");
@@ -232,7 +337,14 @@ export class SelectionBar {
       this.shown = "";
       if (save) {
         const tr = this.view.state.tr.removeMark(from, to, schema.marks.link);
-        this.view.dispatch(href ? tr.addMark(from, to, schema.marks.link.create({ href })) : tr);
+        const mark = schema.marks.link.create({ href });
+        if (href && from === to) {
+          // Nothing to put the link on: the address becomes the text.
+          tr.insert(from, schema.text(input.value.trim(), [mark])).removeStoredMark(mark);
+        } else if (href) {
+          tr.addMark(from, to, mark);
+        }
+        this.view.dispatch(tr);
       }
       this.view.focus();
       this.update();
@@ -273,9 +385,7 @@ export class SelectionBar {
 
   private formatControls(): HTMLElement[] {
     const mark = (name: string, label: string, title: string): HTMLElement => {
-      const node = button(label, title, () => {
-        toggleMark(this.view.state.schema.marks[name])(this.view.state, this.view.dispatch);
-      }, `mini mark-${name}`);
+      const node = button(label, title, () => toggle(this.view, name), `mini mark-${name}`);
       node.dataset.mark = name;
       return node;
     };
@@ -286,14 +396,6 @@ export class SelectionBar {
       mark("inlineCode", "</>", `${t.inlineCode} (Ctrl+E)`),
       button(t.link, `${t.link} (Ctrl+K)`, () => this.editLink())
     ];
-  }
-
-  private markActive(): void {
-    const { from, to } = this.view.state.selection;
-    this.dom.querySelectorAll<HTMLElement>("[data-mark]").forEach((node) => {
-      const type = this.view.state.schema.marks[node.dataset.mark ?? ""];
-      node.classList.toggle("active", this.view.state.doc.rangeHasMark(from, to, type));
-    });
   }
 
   private linkControls(mark: Mark): HTMLElement[] {
@@ -349,6 +451,14 @@ export class SelectionBar {
     ];
   }
 
+  private wordAtCaret(): { from: number; to: number } {
+    const { $from, from } = this.view.state.selection;
+    const before = /[\p{L}\p{N}_-]*$/u.exec($from.parent.textBetween(0, $from.parentOffset, "\n", "\ufffc"))?.[0].length ?? 0;
+    const after = /^[\p{L}\p{N}_-]*/u.exec(
+      $from.parent.textBetween($from.parentOffset, $from.parent.content.size, "\n", "\ufffc"))?.[0].length ?? 0;
+    return { from: from - before, to: from + after };
+  }
+
   private linkAtCaret(): { mark: Mark; from: number; to: number } | undefined {
     const { $from } = this.view.state.selection;
     const type = this.view.state.schema.marks.link;
@@ -381,107 +491,115 @@ export class SelectionBar {
   }
 }
 
-/** The + and ⋮⋮ buttons next to the block under the mouse. */
+/** The + and ⋮⋮ buttons next to the block under the mouse, or next to an empty line being written. */
 export class BlockHandle {
   private readonly dom = element("div", "handle");
-  private readonly menu = element("div", "menu");
+  private readonly menu: PopupMenu;
+  private readonly add: HTMLButtonElement;
+  private readonly grip = element("button", "handle-button grip", "⋮⋮");
   private index = -1;
 
   public constructor(private readonly view: EditorView, private readonly ctx: Ctx, private readonly pickImage: () => void) {
     this.dom.hidden = true;
-    this.menu.hidden = true;
-    const add = button("+", t.add, () => this.add(), "handle-button");
-    const grip = element("button", "handle-button grip", "⋮⋮");
-    grip.type = "button";
-    grip.title = t.blockMenu;
-    grip.setAttribute("aria-label", t.blockMenu);
-    grip.draggable = true;
-    grip.addEventListener("click", () => this.openMenu());
-    grip.addEventListener("dragstart", (event) => this.drag(event));
-    this.dom.append(add, grip);
-    document.body.append(this.dom, this.menu);
+    this.menu = new PopupMenu(view);
+    this.add = button("+", t.add, () => this.openAdd(), "handle-button");
+    this.grip.type = "button";
+    this.grip.title = t.blockMenu;
+    this.grip.setAttribute("aria-label", t.blockMenu);
+    this.grip.draggable = true;
+    this.grip.addEventListener("click", () => this.openMenu());
+    this.grip.addEventListener("dragstart", (event) => this.drag(event));
+    this.dom.append(this.add, this.grip);
+    document.body.append(this.dom);
 
     document.addEventListener("mousemove", (event) => this.follow(event));
-    document.addEventListener("scroll", () => { this.hide(); }, true);
-    document.addEventListener("mousedown", (event) => {
-      if (!this.menu.contains(event.target as globalThis.Node)) {
-        this.menu.hidden = true;
-      }
-    });
-    document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") {
-        this.menu.hidden = true;
-      }
-    });
+    document.addEventListener("scroll", () => { this.rest(); }, true);
   }
 
-  public hide(): void {
-    if (this.menu.hidden) {
+  /** Without the mouse, the buttons stand next to the line that is waiting for something. */
+  public rest(moved = true): void {
+    if (this.menu.open) {
+      return;
+    }
+    const { selection, doc } = this.view.state;
+    const index = currentBlock(this.view);
+    const block = doc.maybeChild(index);
+    if (this.view.hasFocus() && selection.empty && block?.type.name === "paragraph" && block.content.size === 0) {
+      this.show(index);
+    } else if (moved) {
       this.dom.hidden = true;
     }
   }
 
+  private blocks(): Element[] {
+    return [...this.view.dom.children].filter((node) => !node.classList.contains("ProseMirror-widget"));
+  }
+
   private follow(event: MouseEvent): void {
-    if (!this.menu.hidden || this.dom.contains(event.target as globalThis.Node)) {
+    if (this.menu.open || this.dom.contains(event.target as globalThis.Node)) {
       return;
     }
-    const blocks = [...this.view.dom.children].filter((node) => !node.classList.contains("ProseMirror-widget"));
-    const index = blocks.findIndex((node) => {
+    const index = this.blocks().findIndex((node) => {
       const box = node.getBoundingClientRect();
       return event.clientY >= box.top - 4 && event.clientY <= box.bottom + 4;
     });
     if (index < 0 || index >= this.view.state.doc.childCount) {
+      this.rest();
+      return;
+    }
+    this.show(index);
+  }
+
+  private show(index: number): void {
+    const node = this.blocks()[index];
+    if (!node) {
       this.dom.hidden = true;
       return;
     }
     this.index = index;
-    const box = blocks[index].getBoundingClientRect();
-    const line = Math.min(box.height, Number.parseFloat(getComputedStyle(blocks[index]).lineHeight) || 24);
+    const box = node.getBoundingClientRect();
+    const line = Math.min(box.height, Number.parseFloat(getComputedStyle(node).lineHeight) || 24);
     this.dom.hidden = false;
     this.dom.classList.toggle("pinned", Boolean(this.view.state.doc.child(index).attrs.pinned));
     this.dom.style.left = `${Math.max(2, this.view.dom.getBoundingClientRect().left - 52)}px`;
     this.dom.style.top = `${box.top + line / 2 - 12}px`;
   }
 
-  private add(): void {
-    const block = this.view.state.doc.child(this.index);
-    if (block.type.name === "paragraph" && block.content.size === 0) {
-      selectBlock(this.view, this.index);
-    } else {
-      addBelow(this.view, this.index);
-    }
-    this.view.dispatch(this.view.state.tr.insertText("/"));
+  private openAdd(): void {
+    const index = this.index;
+    this.menu.toggle(this.add, KINDS.map((item) => ({
+      icon: item.icon, label: item.label, run: () => {
+        const block = this.view.state.doc.child(index);
+        if (block.type.name === "paragraph" && block.content.size === 0) {
+          selectBlock(this.view, index);
+        } else {
+          goBelow(this.view, index);
+        }
+        if (item.kind === "image") {
+          this.pickImage();
+        } else {
+          applyKind(this.view, this.ctx, item.kind);
+        }
+      }
+    })));
   }
 
   private openMenu(): void {
     const index = this.index;
     const block = this.view.state.doc.child(index);
-    const act = (run: () => void) => (): void => {
-      this.menu.hidden = true;
-      run();
-    };
-    const rows: HTMLElement[] = [];
-    const row = (icon: string, label: string, run: () => void): void => {
-      const node = button("", label, act(run), "menu-item");
-      node.append(element("span", "menu-icon", icon), element("span", "", label));
-      rows.push(node);
-    };
-
-    row("↑", t.moveUp, () => { moveBlock(this.view, index, -1); });
-    row("↓", t.moveDown, () => { moveBlock(this.view, index, 1); });
-    row("✕", t.remove, () => removeBlock(this.view, index));
-    if (!block.isAtom && block.type.name !== "table") {
-      rows.push(element("div", "menu-title", t.turnInto));
-      KINDS.filter((item) => !["image", "table", "divider"].includes(item.kind)).forEach((item) => {
-        row(item.icon, item.label, () => {
+    const turns = !block.isAtom && block.type.name !== "table";
+    this.menu.toggle(this.grip, [
+      { icon: "↑", label: t.moveUp, run: () => { moveBlock(this.view, index, -1); } },
+      { icon: "↓", label: t.moveDown, run: () => { moveBlock(this.view, index, 1); } },
+      { icon: "✕", label: t.remove, run: () => removeBlock(this.view, index) },
+      ...turns ? [t.turnInto] : [],
+      ...turns ? KINDS.filter((item) => !["image", "table", "divider"].includes(item.kind)).map((item) => ({
+        icon: item.icon, label: item.label, run: () => {
           selectBlock(this.view, index);
           applyKind(this.view, this.ctx, item.kind);
-        });
-      });
-    }
-    this.menu.replaceChildren(...rows);
-    const box = this.dom.getBoundingClientRect();
-    place(this.menu, box.left, box.top, box.bottom, false);
+        }
+      })) : []
+    ]);
   }
 
   private drag(event: DragEvent): void {

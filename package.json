@@ -44,8 +44,7 @@
       {
         "command": "readmeMaker.showEditor",
         "title": "Edit with Readme Maker",
-        "category": "Readme Maker",
-        "icon": "$(edit)"
+        "category": "Readme Maker"
       },
       {
         "command": "readmeMaker.showSource",
@@ -81,6 +80,13 @@
       }
     ],
     "menus": {
+      "explorer/context": [
+        {
+          "command": "readmeMaker.showEditor",
+          "when": "resourceExtname == .md",
+          "group": "navigation@9"
+        }
+      ],
       "editor/title": [
         {
           "command": "readmeMaker.showEditor",
