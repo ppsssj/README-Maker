@@ -1,124 +1,132 @@
-<p align="center">
-  <img src="./assets/logo3.png" alt="Readme Maker logo" width="220" />
-</p>
-
 # Readme Maker
 
-A VS Code extension for editing `README.md` files through a Markdown Preview-like WYSIWYG workflow inside VS Code.
+**Write your README the way it looks on GitHub, inside VS Code.**
 
-## Overview
+You do not need to know Markdown. Everything is on a button: headings, lists, tables, images, code. You edit the page itself, and Readme Maker keeps a clean Markdown file underneath.
 
-**Readme Maker** is a VS Code extension designed to make README writing easier for developers who do not want to manually write Markdown syntax line by line.
+![Writing a README from an empty file: a title, bold text, a pasted image and a code block](docs/media/write.gif)
 
-Instead of relying on raw Markdown editing, the extension aims to provide a visual workflow based on the familiar VS Code Markdown Preview experience. The current direction is a preview-first editor where the README is shown in a Markdown Preview-like layout, while lightweight editing tools can be revealed from the top and applied directly to the document.
-
-The goal is simple: reduce Markdown friction and help users build clearer, more polished project documentation faster.
+[Watch the full demo (1:53)](https://github.com/ppsssj/README-Maker/blob/main/docs/media/demo.mp4) · [한국어 안내](https://github.com/ppsssj/README-Maker/blob/main/README_KO.md)
 
 ## Why Readme Maker
 
-Writing a good README is important, but the editing experience is often inefficient.
+A README is read as a page but written as code. You type symbols, check the preview, find your place again and fix a table one `|` at a time. Here is one file in both views:
 
-Common issues include:
+| Markdown source | The same file in Readme Maker |
+| --- | --- |
+| ![Markdown source with HTML tags, list markers and table pipes](docs/media/before.png) | ![The same README shown as a page, with a logo, a centered title, lists and a table](docs/media/after.png) |
 
-- Repeatedly switching between source and preview
-- Manually remembering Markdown syntax
-- Difficulty organizing sections cleanly
-- Slower iteration when writing project introductions, features, usage guides, and screenshots
+And this is what changes while you write:
 
-Readme Maker addresses this by focusing on a more visual, preview-first authoring flow.
+| | Markdown by hand | Readme Maker |
+| --- | --- | --- |
+| Make text bold | Type `**` on both sides | Select it and click **B** |
+| Add a table | Line up pipes and dashes | Click **Table** and fill in the cells |
+| Add a screenshot | Save the file, then write its path | Paste it, or click **Image** |
+| See the result | Open a preview next to the source | You are already looking at it |
 
-## Core Idea
+## Your file stays yours
 
-The extension is built around a **Markdown Preview-like WYSIWYG README workflow**.
+Open a README you already have, change what you need and save. Only the parts you edit are written back. In this recording, two edits become two changed lines:
 
-Users work with README sections such as:
+![Editing a table cell and a checklist in an existing README, then opening the source and the Git diff](docs/media/edit.gif)
 
-- Title
-- Paragraph
-- List
-- Checklist
-- Code block
-- Image
-- Divider
+There is no separate format and nothing to export. The result is a normal `.md` file that works with Git, GitHub and any other editor.
 
-The document stays synchronized with the underlying Markdown file while the editor presents a more direct visual editing surface.
+## Install
 
-The target experience is close to VS Code's default Markdown Preview, with an additional hidden top toolbar for drag-based editing actions.
+Search for **Readme Maker** in the Extensions view of VS Code, or run:
 
-## Planned Features
+```bash
+code --install-extension ppsssj.readme-maker
+```
 
-- Markdown Preview-like WYSIWYG editing
-- Hidden top toolbar with visual editing tools
-- Markdown synchronization back to the source file
-- Drag-based section insertion
-- Support for headings, paragraphs, lists, checklists, images, code blocks, and dividers
-- GitHub-compatible Markdown output
+## Get started
 
-## Target Use Cases
+1. Open a `.md` file. An empty one is fine.
+2. Click **Edit with Readme Maker** at the top right. You can also right-click the file in the Explorer.
+3. Write, and use the buttons above the page.
+4. Save with `Ctrl+S`, as usual.
 
-- Project README writing
-- Portfolio repository documentation
-- Hackathon and capstone project summaries
-- Quick documentation drafting inside VS Code
-- Developers who want a more visual Markdown workflow
+![A new README in Readme Maker, with a toolbar at the top and hints where to write](docs/media/start.png)
 
-## Vision
+The `</>` button shows the Markdown source.
 
-Readme Maker is not just another Markdown preview tool.
+To always open Markdown files this way, right-click a file, then choose **Open With… > Configure default editor for '*.md' > Readme Maker**.
 
-It is intended to become a practical README authoring experience for developers who want the convenience of visual editing without losing Markdown compatibility.
+## What you can do
 
-## Roadmap
+### Do everything from the toolbar
 
-### Current MVP
-- Custom Markdown editor opened from `Ctrl+Shift+V`
-- Preview-like editing canvas
-- Hidden top toolbar with drag-in section tools
-- Title, paragraph, list, checklist, code block, image, divider
-- Markdown source synchronization
+Choose between text and headings, format what you selected, or add a list, image, table, code block, quote or divider. New elements go in at the cursor, or right below the block you are in.
 
-### Next
-- Closer parity with the default VS Code Markdown Preview layout
-- Inline formatting tools such as bold, links, and inline code
-- Drag-and-drop block rearrangement
-- Table support
-- Badge/link helper tools
+The **+** button next to a line does the same where you are writing. The handle beside it moves, changes or deletes a block.
 
-### Future
-- Marketplace-ready polished UX
-- README starter kits
-- Portfolio/project documentation presets
-- Better GitHub publishing workflow support
+### Fill in tables like tables
 
-## Positioning
+Click **Table** and type. `Tab` moves to the next cell, and buttons beside the table add and delete rows and columns.
 
-**Readme Maker** is a VS Code extension that helps developers edit README documents through a visual, preview-first workflow instead of manual Markdown-first editing.
+![Adding a table from the toolbar and filling it in](docs/media/table.gif)
 
-## Current Status
+### Or keep your hands on the keyboard
 
-The project is currently in an experimental prototype stage.
+Type `/` on an empty line and a few letters, such as `/table` or `/h2`, and press `Enter`. Shortcuts like `Ctrl+B` and `Ctrl+K` work too, and so does Markdown itself: `## `, `- ` or `> ` at the start of a line.
 
-- `Ctrl+Shift+V` opens the custom WYSIWYG editor for Markdown files
-- The main canvas is being aligned to the default VS Code Markdown Preview style
-- A hidden top toolbar appears on hover and exposes drag-based editing tools
-- The edited content stays synchronized with the underlying `.md` document
+### Add images your way
 
-## Development
+Click **Image**, paste a screenshot or drop a file. Images are copied to an `assets` folder next to your file and linked for you. Click one to describe or replace it.
 
-1. Install dependencies
-   - `npm install`
-2. Compile the extension
-   - `npm run compile`
-3. Run the extension in VS Code
-   - Open this folder in VS Code
-   - Press `F5` to launch an Extension Development Host
-4. Open a Markdown file such as `README.md`
-5. Launch the WYSIWYG view
-   - Press `Ctrl+Shift+V`
-   - Or run `Readme Maker: Open WYSIWYG Preview`
+### Keep your theme
 
-The current MVP opens the Markdown document itself in a custom WYSIWYG editor and keeps the `.md` source synchronized.
+The editor uses your VS Code colors and fonts, light or dark. Its menus are in English and Korean.
+
+![Readme Maker in a light theme](docs/media/light.png)
+
+## Shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `/` | Add an element by name |
+| `Ctrl+B`, `Ctrl+I`, `Ctrl+E` | Bold, italic, code |
+| `Ctrl+K` | Add or edit a link |
+| `Tab`, `Shift+Tab` | Nest or un-nest a list item, move between table cells |
+| `Alt+↑`, `Alt+↓` | Move a block. You can also drag its handle |
+| `Ctrl+Z`, `Ctrl+Y` | Undo, redo |
+| `Ctrl+Shift+V` | Open Readme Maker next to the source |
+
+On macOS, use `Cmd` instead of `Ctrl`. While Readme Maker is installed, `Ctrl+Shift+V` opens it instead of the built-in preview, which is still on `Ctrl+K V`.
+
+## What is supported
+
+| Edited in place | Shown, and edited as source |
+| --- | --- |
+| Headings, paragraphs, links, images | HTML, such as centered logos and badges |
+| Bold, italic, strikethrough, inline code | GitHub alerts (`> [!NOTE]`) and math |
+| Nested lists and checklists | Footnotes and link references |
+| Tables, quotes, code blocks, dividers | Front matter |
+
+For anything in the right column, point at it and choose **Edit source**. Until you do, it is kept exactly as written.
+
+## Known limits
+
+- When you edit a block, its Markdown may be tidied, for example the spacing inside a table row. Blocks you do not touch are not changed.
+- Code blocks have no syntax colors in the editor. Mermaid diagrams are shown as code.
+- Text is laid out close to GitHub, but not pixel for pixel. The last word is always GitHub.
+- It needs the desktop version of VS Code, 1.92 or later. It does not run on vscode.dev.
+- It is tested on Windows and Linux. macOS has not been tested yet.
+
+## Settings
+
+| Setting | Values | |
+| --- | --- | --- |
+| `readmeMaker.language` | `auto`, `en`, `ko` | Language of the editor menus |
+
+## Feedback
+
+Found a problem, or a README that does not look right? [Open an issue](https://github.com/ppsssj/README-Maker/issues) and include the Markdown if you can.
+
+To work on the extension, run `npm install` and `npm run compile`, then press `F5` in VS Code. `npm test` runs the tests.
 
 ## License
 
-MIT
+[MIT](LICENSE)

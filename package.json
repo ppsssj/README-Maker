@@ -1,12 +1,12 @@
 {
   "name": "readme-maker",
   "displayName": "Readme Maker",
-  "description": "Build polished README files with a block-based authoring workflow inside VS Code.",
-  "version": "0.0.2",
+  "description": "Write a README without knowing Markdown. Add headings, lists, tables and images with buttons, see it the way GitHub shows it, and keep a clean Markdown file.",
+  "version": "0.1.0",
   "publisher": "ppsssj",
   "license": "MIT",
   "author": "ppsssj",
-  "icon": "assets/logo3.png",
+  "icon": "assets/icon.png",
   "repository": {
     "type": "git",
     "url": "https://github.com/ppsssj/README-Maker.git"
@@ -26,7 +26,9 @@
     "markdown",
     "documentation",
     "editor",
-    "blocks"
+    "wysiwyg",
+    "github",
+    "table"
   ],
   "activationEvents": [
     "onCommand:readmeMaker.openWysiwyg",
@@ -38,12 +40,29 @@
       {
         "command": "readmeMaker.openWysiwyg",
         "title": "Readme Maker: Open WYSIWYG Preview"
+      },
+      {
+        "command": "readmeMaker.showEditor",
+        "title": "Edit with Readme Maker",
+        "category": "Readme Maker"
+      },
+      {
+        "command": "readmeMaker.showSource",
+        "title": "Show Markdown Source",
+        "category": "Readme Maker",
+        "icon": "$(code)"
+      },
+      {
+        "command": "readmeMaker.showPreview",
+        "title": "Open Preview to the Side",
+        "category": "Readme Maker",
+        "icon": "$(open-preview)"
       }
     ],
     "customEditors": [
       {
         "viewType": "readmeMaker.wysiwygReadme",
-        "displayName": "Readme Maker WYSIWYG",
+        "displayName": "Readme Maker",
         "selector": [
           {
             "filenamePattern": "*.md"
@@ -59,16 +78,95 @@
         "mac": "cmd+shift+v",
         "when": "editorLangId == markdown"
       }
-    ]
+    ],
+    "menus": {
+      "explorer/context": [
+        {
+          "command": "readmeMaker.showEditor",
+          "when": "resourceExtname == .md",
+          "group": "navigation@9"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "readmeMaker.showEditor",
+          "when": "editorLangId == markdown && activeEditor == workbench.editors.files.textFileEditor",
+          "group": "navigation@-1"
+        },
+        {
+          "command": "readmeMaker.showSource",
+          "when": "activeCustomEditorId == readmeMaker.wysiwygReadme",
+          "group": "navigation@1"
+        },
+        {
+          "command": "readmeMaker.showPreview",
+          "when": "activeCustomEditorId == readmeMaker.wysiwygReadme",
+          "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "readmeMaker.showEditor",
+          "when": "editorLangId == markdown"
+        },
+        {
+          "command": "readmeMaker.showSource",
+          "when": "activeCustomEditorId == readmeMaker.wysiwygReadme"
+        },
+        {
+          "command": "readmeMaker.showPreview",
+          "when": "activeCustomEditorId == readmeMaker.wysiwygReadme"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Readme Maker",
+      "properties": {
+        "readmeMaker.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "en",
+            "ko"
+          ],
+          "enumDescriptions": [
+            "Same as VS Code",
+            "English",
+            "한국어"
+          ],
+          "default": "auto",
+          "description": "Language of the editor menus. Applies to newly opened files."
+        }
+      }
+    }
   },
   "scripts": {
-    "compile": "tsc -p ./",
-    "watch": "tsc -w -p ./",
-    "lint": "tsc -p ./ --noEmit"
+    "compile": "npm run lint && npm run bundle",
+    "bundle": "npm run bundle:host -- --sourcemap && npm run bundle:editor",
+    "lint": "tsc -p ./ --noEmit",
+    "test": "vitest run",
+    "vscode:prepublish": "npm run lint && npm run bundle:host -- --minify && npm run bundle:editor -- --minify",
+    "test:vscode": "npm run bundle && node test/vscode/run.mjs",
+    "bundle:host": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=out/extension.js",
+    "bundle:editor": "esbuild src/editor/main.ts --bundle --platform=browser --format=iife --target=chrome120 --outfile=out/editor.js"
   },
   "devDependencies": {
+    "@milkdown/kit": "^7.28.1",
+    "@types/mdast": "^4.0.4",
     "@types/node": "^20.16.11",
     "@types/vscode": "^1.92.0",
-    "typescript": "^5.6.3"
+    "@vscode/test-electron": "^3.1.0",
+    "@vscode/vsce": "^4.1.1",
+    "dompurify": "^3.5.3",
+    "esbuild": "^0.28.2",
+    "mdast-util-from-markdown": "^2.1.0",
+    "mdast-util-frontmatter": "^2.0.1",
+    "mdast-util-gfm": "^3.1.0",
+    "micromark": "^4.0.3",
+    "micromark-extension-frontmatter": "^2.0.0",
+    "micromark-extension-gfm": "^3.0.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^5.6.3",
+    "vitest": "^3.2.7"
   }
 }

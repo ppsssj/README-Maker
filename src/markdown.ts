@@ -1,262 +1,314 @@
-export type ReadmeBlockType =
-  | "title"
-  | "paragraph"
-  | "list"
-  | "checklist"
-  | "code"
-  | "image"
-  | "divider";
+import { fromMarkdown } from "mdast-util-from-markdown";
+import { frontmatterFromMarkdown } from "mdast-util-frontmatter";
+import { gfmFromMarkdown } from "mdast-util-gfm";
+import { frontmatter } from "micromark-extension-frontmatter";
+import { gfm } from "micromark-extension-gfm";
+import type { RootContent } from "mdast";
 
-export interface ChecklistItem {
-  checked: boolean;
+/**
+ * The Markdown file is the source of truth. Blocks are ranges of the original text:
+ * a block the user did not touch is always written back from its own source, never
+ * re-generated. All text handled here uses "\n" line endings.
+ */
+
+export interface Block {
+  id: string;
+  /** The exact text of the block. */
+  source: string;
+  /** What the block contains, for display. */
+  label: string;
+  /** Kinds that are shown but never edited visually, such as HTML. */
+  protected: boolean;
+  /** Front matter only works at the very top of the file. */
+  pinned?: boolean;
+}
+
+/** A block as the editor sends it back: untouched, or with new Markdown. */
+export type EditedBlock =
+  | { id: string; type: "same" }
+  | { id: string; type: "markdown"; source: string };
+
+interface SourceNode {
+  type: string;
+  /** Offsets relative to the start of the owning block. */
+  start: number;
+  end: number;
+}
+
+interface SourceBlock extends Block {
+  start: number;
+  end: number;
+  nodes: SourceNode[];
+}
+
+export interface ParsedDocument {
+  text: string;
+  blocks: SourceBlock[];
+}
+
+export type ComposeResult = { ok: true; text: string } | { ok: false };
+
+export interface TextEditRange {
+  start: number;
+  end: number;
   text: string;
 }
 
-export interface ReadmeBlock {
-  id: string;
-  type: ReadmeBlockType;
-  text?: string;
-  level?: number;
-  language?: string;
-  code?: string;
-  alt?: string;
-  url?: string;
-  previewUrl?: string;
-  items?: string[];
-  checklistItems?: ChecklistItem[];
+const LIST_START = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
+const PROTECTED: Record<string, string> = {
+  html: "HTML",
+  definition: "Link references",
+  footnoteDefinition: "Footnote",
+  yaml: "Front matter",
+  toml: "Front matter"
+};
+
+// ---------------------------------------------------------------------------
+// Parsing
+// ---------------------------------------------------------------------------
+
+function parseNodes(text: string): RootContent[] {
+  return fromMarkdown(text, {
+    extensions: [gfm(), frontmatter(["yaml", "toml"])],
+    mdastExtensions: [gfmFromMarkdown(), frontmatterFromMarkdown(["yaml", "toml"])]
+  }).children;
 }
 
-export function parseMarkdown(markdown: string): ReadmeBlock[] {
-  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
-  const blocks: ReadmeBlock[] = [];
-  let index = 0;
+function range(node: RootContent): { start: number; end: number } {
+  return {
+    start: node.position?.start.offset ?? 0,
+    end: node.position?.end.offset ?? 0
+  };
+}
 
-  while (index < lines.length) {
-    const line = lines[index];
+/** Leading indentation is part of a block: it is what makes indented code code. */
+function includeIndent(text: string, offset: number): number {
+  let start = offset;
+  while (start > 0 && (text[start - 1] === " " || text[start - 1] === "\t")) {
+    start -= 1;
+  }
+  return start === 0 || text[start - 1] === "\n" ? start : offset;
+}
 
-    if (line.trim().length === 0) {
-      index += 1;
+export function parseDocument(text: string, idPrefix = "block"): ParsedDocument {
+  const blocks: SourceBlock[] = [];
+
+  for (const node of parseNodes(text)) {
+    const position = range(node);
+    const start = includeIndent(text, position.start);
+    const source = text.slice(start, position.end);
+    const sourceNode = { type: node.type, start: position.start - start, end: position.end - start };
+
+    const previous = blocks[blocks.length - 1];
+    if (node.type === "definition" && previous?.nodes.every((item) => item.type === "definition")) {
+      // A run of link references is one card, not one card per line.
+      const shift = start - previous.start;
+      previous.nodes.push({ type: node.type, start: sourceNode.start + shift, end: sourceNode.end + shift });
+      previous.end = position.end;
+      previous.source = text.slice(previous.start, position.end);
       continue;
     }
 
-    if (line.startsWith("```")) {
-      const language = line.slice(3).trim();
-      index += 1;
-
-      const codeLines: string[] = [];
-      while (index < lines.length && !lines[index].startsWith("```")) {
-        codeLines.push(lines[index]);
-        index += 1;
-      }
-
-      if (index < lines.length && lines[index].startsWith("```")) {
-        index += 1;
-      }
-
-      blocks.push({
-        id: createId("code", blocks.length),
-        type: "code",
-        language,
-        code: codeLines.join("\n")
-      });
-      continue;
-    }
-
-    const headingMatch = line.match(/^(#{1,6})\s+(.*)$/);
-    if (headingMatch) {
-      blocks.push({
-        id: createId("title", blocks.length),
-        type: "title",
-        level: headingMatch[1].length,
-        text: headingMatch[2].trim()
-      });
-      index += 1;
-      continue;
-    }
-
-    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
-      blocks.push({
-        id: createId("divider", blocks.length),
-        type: "divider"
-      });
-      index += 1;
-      continue;
-    }
-
-    const imageMatch = line.trim().match(/^!\[(.*)\]\((.*)\)$/);
-    if (imageMatch) {
-      blocks.push({
-        id: createId("image", blocks.length),
-        type: "image",
-        alt: imageMatch[1].trim(),
-        url: imageMatch[2].trim()
-      });
-      index += 1;
-      continue;
-    }
-
-    if (isChecklistLine(line)) {
-      const items: ChecklistItem[] = [];
-      while (index < lines.length && isChecklistLine(lines[index])) {
-        const match = lines[index].match(/^- \[([ xX])\]\s+(.*)$/);
-        if (match) {
-          items.push({
-            checked: match[1].toLowerCase() === "x",
-            text: match[2].trim()
-          });
-        }
-        index += 1;
-      }
-
-      blocks.push({
-        id: createId("checklist", blocks.length),
-        type: "checklist",
-        checklistItems: items
-      });
-      continue;
-    }
-
-    if (isListLine(line)) {
-      const items: string[] = [];
-      while (index < lines.length && isListLine(lines[index])) {
-        items.push(lines[index].replace(/^- /, "").trim());
-        index += 1;
-      }
-
-      blocks.push({
-        id: createId("list", blocks.length),
-        type: "list",
-        items
-      });
-      continue;
-    }
-
-    const paragraphLines: string[] = [];
-    while (index < lines.length && !isBlockBoundary(lines[index])) {
-      paragraphLines.push(lines[index]);
-      index += 1;
-    }
-
+    const indentedCode = node.type === "code" && !/^ {0,3}(?:`{3,}|~{3,})/.test(source);
     blocks.push({
-      id: createId("paragraph", blocks.length),
-      type: "paragraph",
-      text: paragraphLines.join("\n").trim()
+      id: `${idPrefix}-${blocks.length + 1}`,
+      source,
+      label: PROTECTED[node.type] ?? (indentedCode ? "Code" : "Markdown"),
+      protected: node.type in PROTECTED || indentedCode,
+      ...(PROTECTED[node.type] === "Front matter" ? { pinned: true } : {}),
+      start,
+      end: position.end,
+      nodes: [sourceNode]
     });
   }
 
-  return blocks;
+  return { text, blocks };
 }
 
-export function generateMarkdown(blocks: ReadmeBlock[]): string {
-  const renderedBlocks = blocks
-    .map(renderBlock)
-    .map((block) => block.trim())
-    .filter((block) => block.length > 0);
+// ---------------------------------------------------------------------------
+// Writing
+// ---------------------------------------------------------------------------
 
-  return renderedBlocks.length > 0 ? `${renderedBlocks.join("\n\n")}\n` : "";
+interface WriteOptions {
+  /** Put a blank line on both sides of changed blocks. */
+  blankLines?: boolean;
+  /** Use another list marker for changed lists so they do not join a neighbour. */
+  otherMarker?: boolean;
+  /** Separate neighbouring lists that cannot be told apart otherwise. */
+  separateLists?: boolean;
 }
 
-function renderBlock(block: ReadmeBlock): string {
-  switch (block.type) {
-    case "title": {
-      const text = cleanInline(block.text);
-      if (!text) {
-        return "";
-      }
+/** Tried in order; the first one that leaves every untouched block intact wins. */
+const WRITE_ATTEMPTS: WriteOptions[] = [
+  {},
+  { blankLines: true },
+  { blankLines: true, otherMarker: true },
+  { blankLines: true, separateLists: true }
+];
 
-      const level = clamp(block.level ?? 1, 1, 6);
-      return `${"#".repeat(level)} ${text}`;
+/**
+ * Builds the new file from the original text and the blocks as edited.
+ *
+ * Every candidate is parsed again and accepted only if each untouched block is
+ * still found in place with the same type and extent. Returns `ok: false` when no
+ * candidate passes, in which case the file must not be written.
+ */
+export function composeDocument(original: ParsedDocument, blocks: EditedBlock[]): ComposeResult {
+  for (const options of WRITE_ATTEMPTS) {
+    const candidate = write(original, blocks, options);
+    if (candidate.text === original.text || keepsUntouchedBlocks(candidate)) {
+      return { ok: true, text: candidate.text };
     }
-
-    case "paragraph":
-      return normalizeParagraph(block.text);
-
-    case "list": {
-      const items = (block.items ?? [])
-        .map((item) => item.trim())
-        .filter((item) => item.length > 0);
-
-      return items.map((item) => `- ${item}`).join("\n");
-    }
-
-    case "checklist": {
-      const items = (block.checklistItems ?? [])
-        .map((item) => ({
-          ...item,
-          text: item.text.trim()
-        }))
-        .filter((item) => item.text.length > 0);
-
-      return items
-        .map((item) => `- [${item.checked ? "x" : " "}] ${item.text}`)
-        .join("\n");
-    }
-
-    case "code": {
-      const code = (block.code ?? "").trimEnd();
-      if (!code) {
-        return "";
-      }
-
-      const language = cleanInline(block.language);
-      return ["```" + language, code, "```"].join("\n");
-    }
-
-    case "image": {
-      const url = (block.url ?? "").trim();
-      if (!url) {
-        return "";
-      }
-
-      const alt = cleanInline(block.alt);
-      return `![${alt}](${url})`;
-    }
-
-    case "divider":
-      return "---";
-
-    default:
-      return "";
   }
+  return { ok: false };
 }
 
-function isBlockBoundary(line: string): boolean {
-  const trimmed = line.trim();
-  return (
-    trimmed.length === 0 ||
-    line.startsWith("```") ||
-    /^(#{1,6})\s+/.test(line) ||
-    /^(-{3,}|\*{3,}|_{3,})$/.test(trimmed) ||
-    /^!\[(.*)\]\((.*)\)$/.test(trimmed) ||
-    isChecklistLine(line) ||
-    isListLine(line)
+interface Candidate {
+  text: string;
+  expected: SourceNode[];
+}
+
+function write(original: ParsedDocument, blocks: EditedBlock[], options: WriteOptions): Candidate {
+  const byId = new Map(original.blocks.map((entry, index) => [entry.id, { entry, index }]));
+  const used = new Set<string>();
+  const expected: SourceNode[] = [];
+
+  const first = original.blocks[0];
+  const last = original.blocks[original.blocks.length - 1];
+  let text = first ? original.text.slice(0, first.start) : "";
+  let previous: { index: number; changed: boolean; listLike: boolean } | undefined;
+
+  for (const block of blocks) {
+    const base = used.has(block.id) ? undefined : byId.get(block.id);
+    used.add(block.id);
+
+    const changed = !base || (block.type === "markdown" && block.source !== base.entry.source);
+    const source = !changed ? base.entry.source : block.type === "markdown" ? writeBlock(block.source, options) : "";
+    if (source === "") {
+      continue;
+    }
+
+    const index = base?.index ?? -1;
+    const listLike = LIST_START.test(source) || Boolean(base && /^(?:Code|Footnote)$/.test(base.entry.label));
+    if (previous) {
+      const neighbours = index > 0 && previous.index === index - 1;
+      const gap = neighbours
+        ? original.text.slice(original.blocks[index - 1].end, original.blocks[index].start)
+        : "\n\n";
+      const touched = !neighbours || changed || previous.changed;
+      if (options.separateLists && touched && listLike && previous.listLike) {
+        text += "\n\n<!-- -->\n\n";
+      } else {
+        text += options.blankLines && touched && !/\n[ \t]*\n/.test(gap) ? "\n\n" : gap;
+      }
+    }
+
+    if (!changed) {
+      for (const node of base.entry.nodes) {
+        expected.push({ type: node.type, start: text.length + node.start, end: text.length + node.end });
+      }
+    }
+    text += source;
+    previous = { index, changed, listLike };
+  }
+
+  if (last) {
+    text += original.text.slice(last.end);
+  } else if (text !== "") {
+    text += "\n";
+  } else {
+    text = original.text;
+  }
+
+  return { text, expected };
+}
+
+function keepsUntouchedBlocks(candidate: Candidate): boolean {
+  const found = new Set(
+    parseNodes(candidate.text).map((node) => {
+      const position = range(node);
+      return `${node.type}:${position.start}:${position.end}`;
+    })
   );
+  return candidate.expected.every((node) => found.has(`${node.type}:${node.start}:${node.end}`));
 }
 
-function isChecklistLine(line: string): boolean {
-  return /^- \[[ xX]\]\s+/.test(line);
+function writeBlock(markdown: string, options: WriteOptions): string {
+  const source = markdown.replace(/^(?:[ \t]*\n)+|\s+$/g, "");
+  if (!options.otherMarker || !LIST_START.test(source)) {
+    return source;
+  }
+  // Changes the marker of the outer items only. Nested lines are indented, so they do not match.
+  return source
+    .replace(/^[-*+](?=[ \t]|$)/gm, (marker) => marker === "-" ? "*" : "-")
+    .replace(/^(\d{1,9})([.)])(?=[ \t]|$)/gm, (_, number: string, mark: string) => number + (mark === "." ? ")" : "."));
 }
 
-function isListLine(line: string): boolean {
-  return /^- (?!\[[ xX]\])/.test(line);
+// ---------------------------------------------------------------------------
+// Text edits
+// ---------------------------------------------------------------------------
+
+/** The smallest single replacement that turns `before` into `after`. */
+export function minimalEdit(before: string, after: string): TextEditRange | undefined {
+  if (before === after) {
+    return undefined;
+  }
+
+  const limit = Math.min(before.length, after.length);
+  let start = 0;
+  while (start < limit && before[start] === after[start]) {
+    start += 1;
+  }
+
+  let tail = 0;
+  while (tail < limit - start && before[before.length - 1 - tail] === after[after.length - 1 - tail]) {
+    tail += 1;
+  }
+
+  // Never cut a surrogate pair (emoji) in half.
+  if (start > 0 && isHighSurrogate(before, start - 1)) {
+    start -= 1;
+  }
+  if (tail > 0 && isLowSurrogate(before, before.length - tail)) {
+    tail -= 1;
+  }
+
+  return { start, end: before.length - tail, text: after.slice(start, after.length - tail) };
 }
 
-function normalizeParagraph(text?: string): string {
-  return (text ?? "")
-    .split(/\r?\n/)
-    .map((line) => line.trimEnd())
-    .join("\n")
-    .trim();
+/**
+ * Combines the user's edit with a change made elsewhere to the same file.
+ * Returns undefined when both touched the same place.
+ */
+export function mergeTexts(base: string, mine: string, theirs: string): string | undefined {
+  if (theirs === base || theirs === mine) {
+    return mine;
+  }
+  const my = minimalEdit(base, mine);
+  const their = minimalEdit(base, theirs);
+  if (!my) {
+    return theirs;
+  }
+  if (!their) {
+    return mine;
+  }
+
+  if (my.end < their.start) {
+    return theirs.slice(0, my.start) + my.text + theirs.slice(my.end);
+  }
+  if (their.end < my.start) {
+    const shift = theirs.length - base.length;
+    return theirs.slice(0, my.start + shift) + my.text + theirs.slice(my.end + shift);
+  }
+  return undefined;
 }
 
-function cleanInline(value?: string): string {
-  return (value ?? "").replace(/\r?\n/g, " ").trim();
+function isHighSurrogate(text: string, index: number): boolean {
+  const code = text.charCodeAt(index);
+  return code >= 0xd800 && code <= 0xdbff;
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), max);
-}
-
-function createId(prefix: string, index: number): string {
-  return `${prefix}-${index + 1}`;
+function isLowSurrogate(text: string, index: number): boolean {
+  const code = text.charCodeAt(index);
+  return code >= 0xdc00 && code <= 0xdfff;
 }
