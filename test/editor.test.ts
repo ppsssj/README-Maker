@@ -301,6 +301,40 @@ describe.skipIf(!CHROME)("editor page", () => {
       expect(host.text).toBe("# A\n\n---\n\nOne\n\nTwo\n");
     });
 
+    it("keeps the + button under the mouse while the text scrolls", async () => {
+      await open(Array.from({ length: 80 }, (_, i) => `Line ${i}`).join("\n\n"));
+      await paragraph(3).hover();
+      await page.mouse.wheel(0, 900);
+      await settle();
+      await page.getByRole("button", { name: "Add below" }).click();
+      await page.getByRole("menuitem", { name: "Divider" }).click();
+      await settle();
+      expect(host.text).toMatch(/Line [12]\d\n\n---\n\n/);
+    });
+
+    it("still understands Markdown typed at the start of a line", async () => {
+      await open("# A\n");
+      await typeAtEnd(page.locator("h1"), "");
+      await press("Enter");
+      await page.keyboard.type("## B");
+      await press("Enter");
+      await page.keyboard.type("- c");
+      await press("Enter", "Enter");
+      await page.keyboard.type("> d");
+      await settle();
+      expect(host.text).toBe("# A\n\n## B\n\n- c\n\n> d\n");
+    });
+
+    it("keeps the + button in sight next to a list longer than the window", async () => {
+      await open(Array.from({ length: 80 }, (_, i) => `- Item ${i}`).join("\n"));
+      await page.locator("li").nth(60).scrollIntoViewIfNeeded();
+      await page.locator("li").nth(60).hover();
+      await page.getByRole("button", { name: "Add below" }).click();
+      await page.getByRole("menuitem", { name: "Divider" }).click();
+      await settle();
+      expect(host.text).toMatch(/- Item 79\n\n---\n$/);
+    });
+
     it("keeps the caret clear of the toolbar", async () => {
       await open(Array.from({ length: 80 }, (_, i) => `Line ${i}`).join("\n\n"));
       await click(paragraph(40));

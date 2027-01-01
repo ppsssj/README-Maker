@@ -1,7 +1,7 @@
 {
   "name": "readme-maker",
   "displayName": "Readme Maker",
-  "description": "Write your README the way it looks on GitHub. Edit text, tables, lists and images in place, and keep a clean Markdown file.",
+  "description": "Write a README without knowing Markdown. Add headings, lists, tables and images with buttons, see it the way GitHub shows it, and keep a clean Markdown file.",
   "version": "0.1.0",
   "publisher": "ppsssj",
   "license": "MIT",

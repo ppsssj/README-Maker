@@ -498,6 +498,7 @@ export class BlockHandle {
   private readonly add: HTMLButtonElement;
   private readonly grip = element("button", "handle-button grip", "⋮⋮");
   private index = -1;
+  private mouse: number | undefined;
 
   public constructor(private readonly view: EditorView, private readonly ctx: Ctx, private readonly pickImage: () => void) {
     this.dom.hidden = true;
@@ -512,8 +513,15 @@ export class BlockHandle {
     this.dom.append(this.add, this.grip);
     document.body.append(this.dom);
 
-    document.addEventListener("mousemove", (event) => this.follow(event));
-    document.addEventListener("scroll", () => { this.rest(); }, true);
+    document.addEventListener("mousemove", (event) => {
+      if (!this.dom.contains(event.target as globalThis.Node)) {
+        this.mouse = event.clientY;
+        this.follow();
+      }
+    });
+    document.documentElement.addEventListener("mouseleave", () => { this.mouse = undefined; });
+    // The text moves under a mouse that stays where it is.
+    document.addEventListener("scroll", () => { this.follow(); }, true);
   }
 
   /** Without the mouse, the buttons stand next to the line that is waiting for something. */
@@ -535,14 +543,13 @@ export class BlockHandle {
     return [...this.view.dom.children].filter((node) => !node.classList.contains("ProseMirror-widget"));
   }
 
-  private follow(event: MouseEvent): void {
-    if (this.menu.open || this.dom.contains(event.target as globalThis.Node)) {
+  private follow(): void {
+    if (this.menu.open) {
       return;
     }
-    const index = this.blocks().findIndex((node) => {
-      const box = node.getBoundingClientRect();
-      return event.clientY >= box.top - 4 && event.clientY <= box.bottom + 4;
-    });
+    const y = this.mouse ?? -1;
+    // Between two blocks, the next one is close enough.
+    const index = y < ceiling() ? -1 : this.blocks().findIndex((node) => y <= node.getBoundingClientRect().bottom + 4);
     if (index < 0 || index >= this.view.state.doc.childCount) {
       this.rest();
       return;
@@ -562,7 +569,8 @@ export class BlockHandle {
     this.dom.hidden = false;
     this.dom.classList.toggle("pinned", Boolean(this.view.state.doc.child(index).attrs.pinned));
     this.dom.style.left = `${Math.max(2, this.view.dom.getBoundingClientRect().left - 52)}px`;
-    this.dom.style.top = `${box.top + line / 2 - 12}px`;
+    // Next to a long list or table it stays in sight while the block scrolls past.
+    this.dom.style.top = `${Math.max(box.top + line / 2 - 12, Math.min(ceiling(), box.bottom - 24))}px`;
   }
 
   private openAdd(): void {

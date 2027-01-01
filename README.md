@@ -2,11 +2,11 @@
 
 **Write your README the way it looks on GitHub, inside VS Code.**
 
-No Markdown symbols to remember, and no jumping between the source and a preview. You edit the page itself, and Readme Maker keeps a clean Markdown file underneath.
+You do not need to know Markdown. Everything is on a button: headings, lists, tables, images, code. You edit the page itself, and Readme Maker keeps a clean Markdown file underneath.
 
 ![Writing a README from an empty file: a title, bold text, a pasted image and a code block](docs/media/write.gif)
 
-[Watch the full demo (1:43)](https://github.com/ppsssj/README-Maker/blob/main/docs/media/demo.mp4) · [한국어 안내](https://github.com/ppsssj/README-Maker/blob/main/README_KO.md)
+[Watch the full demo (1:53)](https://github.com/ppsssj/README-Maker/blob/main/docs/media/demo.mp4) · [한국어 안내](https://github.com/ppsssj/README-Maker/blob/main/README_KO.md)
 
 ## Why Readme Maker
 
@@ -20,9 +20,9 @@ And this is what changes while you write:
 
 | | Markdown by hand | Readme Maker |
 | --- | --- | --- |
-| Make text bold | Type `**` on both sides | Select it, then press `Ctrl+B` |
-| Add a table | Line up pipes and dashes | Type `/table` and fill in the cells |
-| Add a screenshot | Save the file, then write its path | Paste it |
+| Make text bold | Type `**` on both sides | Select it and click **B** |
+| Add a table | Line up pipes and dashes | Click **Table** and fill in the cells |
+| Add a screenshot | Save the file, then write its path | Paste it, or click **Image** |
 | See the result | Open a preview next to the source | You are already looking at it |
 
 ## Your file stays yours
@@ -44,35 +44,37 @@ code --install-extension ppsssj.readme-maker
 ## Get started
 
 1. Open a `.md` file. An empty one is fine.
-2. Click the pencil button in the title bar, **Edit with Readme Maker**.
-3. Write. Press `Enter` for a new paragraph, or type `/` to add something else.
+2. Click **Edit with Readme Maker** at the top right. You can also right-click the file in the Explorer.
+3. Write, and use the buttons above the page.
 4. Save with `Ctrl+S`, as usual.
 
-The `</>` button takes you to the Markdown source, and the pencil brings you back.
+![A new README in Readme Maker, with a toolbar at the top and hints where to write](docs/media/start.png)
+
+The `</>` button shows the Markdown source.
 
 To always open Markdown files this way, right-click a file, then choose **Open With… > Configure default editor for '*.md' > Readme Maker**.
 
 ## What you can do
 
-### Add anything with `/`
+### Do everything from the toolbar
 
-Headings, lists, checklists, images, tables, code, quotes and dividers. You can also click the **+** button next to any block.
+Choose between text and headings, format what you selected, or add a list, image, table, code block, quote or divider. New elements go in at the cursor, or right below the block you are in.
 
-![The menu that opens when you type a slash](docs/media/menu.png)
+The **+** button next to a line does the same where you are writing. The handle beside it moves, changes or deletes a block.
 
 ### Fill in tables like tables
 
-`Tab` moves to the next cell. Buttons below the table add and delete rows and columns.
+Click **Table** and type. `Tab` moves to the next cell, and buttons beside the table add and delete rows and columns.
 
-![Adding a table and filling it in with the keyboard](docs/media/table.gif)
+![Adding a table from the toolbar and filling it in](docs/media/table.gif)
 
-### Format by selecting
+### Or keep your hands on the keyboard
 
-Select text for bold, italic, strikethrough, code and links. Press `Tab` in a list to nest an item, or click a checkbox to tick it.
+Type `/` on an empty line and a few letters, such as `/table` or `/h2`, and press `Enter`. Shortcuts like `Ctrl+B` and `Ctrl+K` work too, and so does Markdown itself: `## `, `- ` or `> ` at the start of a line.
 
-### Paste or drop images
+### Add images your way
 
-Images are copied to an `assets` folder next to your file and linked for you. Click one to describe or replace it.
+Click **Image**, paste a screenshot or drop a file. Images are copied to an `assets` folder next to your file and linked for you. Click one to describe or replace it.
 
 ### Keep your theme
 
@@ -84,7 +86,7 @@ The editor uses your VS Code colors and fonts, light or dark. Its menus are in E
 
 | Keys | Action |
 | --- | --- |
-| `/` | Add a block |
+| `/` | Add an element by name |
 | `Ctrl+B`, `Ctrl+I`, `Ctrl+E` | Bold, italic, code |
 | `Ctrl+K` | Add or edit a link |
 | `Tab`, `Shift+Tab` | Nest or un-nest a list item, move between table cells |

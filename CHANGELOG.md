@@ -6,12 +6,13 @@ The editor has been rebuilt. You now write on the page itself, the way it will l
 
 ### Added
 
-- Write without Markdown symbols: `Enter` starts the next paragraph, and `/` or the + button adds headings, lists, tables, images, code and more.
+- A toolbar with every element and format, so a README can be written without knowing Markdown or any command.
+- The + button next to a line, and `/` on the keyboard, add the same elements where you are writing.
 - Select text for bold, italic, strikethrough, code and links.
 - Edit tables, nested lists, checklists and quotes in place.
 - Paste or drop images. They are copied to an `assets` folder next to the file.
 - HTML is shown as a page, with its source one click away.
-- Buttons in the title bar switch between the editor and the Markdown source.
+- **Edit with Readme Maker** in the title bar and in the Explorer menu opens the editor, and `</>` goes back to the source.
 - Drag blocks or press `Alt+↑` and `Alt+↓` to move them.
 - Editor menus in English and Korean.
 
