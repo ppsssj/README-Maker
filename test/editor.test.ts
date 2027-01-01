@@ -332,7 +332,7 @@ describe.skipIf(!CHROME)("editor page", () => {
       await page.getByRole("button", { name: "Add below" }).click();
       await page.getByRole("menuitem", { name: "Divider" }).click();
       await settle();
-      expect(host.text).toMatch(/- Item 79\n\n---\n$/);
+      expect(host.text).toMatch(/- Item 79\n\n---$/);
     });
 
     it("keeps the caret clear of the toolbar", async () => {
