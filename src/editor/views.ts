@@ -99,6 +99,8 @@ export class ProtectedView implements NodeView {
 
   private render(): void {
     const source = this.node.attrs.source as string;
+    // Keeps two lists apart in the file. There is nothing in it to read or edit.
+    this.dom.classList.toggle("separator", source === "<!-- -->");
     if (!PLAIN_LABELS.has(this.node.attrs.label as string)) {
       this.body.innerHTML = DOMPurify.sanitize(this.tools.preview(source), { FORBID_TAGS: ["style", "form", "input", "iframe"] });
       this.body.querySelectorAll("source").forEach((item) => item.remove());

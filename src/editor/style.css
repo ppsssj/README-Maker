@@ -152,6 +152,7 @@ body.loading #editor { visibility: hidden; }
 span[data-type="html"] { color: var(--muted); font-family: var(--code-font); font-size: 0.8em; }
 
 .protected { position: relative; border-radius: 4px; border: 1px solid var(--line); }
+.protected.separator { display: none; }
 .protected-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px; color: var(--muted); font-size: 12px; }
 .protected-body { padding: 0 12px 10px; overflow-x: auto; white-space: normal; }
 .protected-body img { max-width: 100%; }

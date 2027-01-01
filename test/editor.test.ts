@@ -405,6 +405,14 @@ describe.skipIf(!CHROME)("editor page", () => {
       expect(host.text).toBe('<h1 align="center">Hello</h1>\n\nEnd\n');
     });
 
+    it("does not show the comment that keeps two lists apart", async () => {
+      await open("- a\n\n<!-- -->\n\n- b\n");
+      expect(await page.locator(".protected").isVisible()).toBe(false);
+      await typeAtEnd(page.locator("li p").last(), "!");
+      await settle();
+      expect(host.text).toBe("- a\n\n<!-- -->\n\n- b!\n");
+    });
+
     it("never runs scripts from the file", async () => {
       await open('<div><img src="x" onerror="window.__bad = 1"><script>window.__bad = 1</script>ok</div>\n');
       await settle();
