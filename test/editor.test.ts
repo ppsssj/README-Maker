@@ -83,7 +83,8 @@ async function open(text: string, eol = 1): Promise<void> {
   const webview = {
     html: "", options: {}, cspSource: "", asWebviewUri: (value: any) => `http://editor.test${value.fsPath.replace(/^[A-Z]:|\\/g, (part: string) => part === "\\" ? "/" : "")}`,
     onDidReceiveMessage: (listener: Listener) => { receive = listener; return { dispose: () => undefined }; },
-    postMessage: (message: unknown) => page.evaluate((value) => window.postMessage(value, "*"), message)
+    // The page may already be closed when a test ends.
+    postMessage: (message: unknown) => page.evaluate((value) => window.postMessage(value, "*"), message).catch(() => undefined)
   };
   await host.provider.resolveCustomTextEditor(document, { webview, active: true, onDidChangeViewState: () => undefined, onDidDispose: () => undefined });
   await page.route("http://editor.test/**", (route) => {
@@ -261,6 +262,30 @@ describe.skipIf(!CHROME)("editor page", () => {
       await press("Control+B");
       await settle();
       expect(host.text).toBe("**중요(필수**)는 이것\n");
+    });
+
+    it("leaves a code block or a table at the end of the file with the down key", async () => {
+      await open("```\na\n```\n");
+      await typeAtEnd(page.locator("code"), "");
+      await press("ArrowDown");
+      await page.keyboard.type("after");
+      await settle();
+      expect(host.text).toBe("```\na\n```\n\nafter\n");
+      await page.close();
+      await open("| a |\n|---|\n| b |\n");
+      await typeAtEnd(page.locator("td"), "");
+      await press("ArrowDown");
+      await page.keyboard.type("after");
+      await settle();
+      expect(host.text).toBe("| a |\n|---|\n| b |\n\nafter\n");
+    });
+
+    it("turns a heading into text with Backspace at its start", async () => {
+      await open("One\n\n## Two\n");
+      await click(page.locator("h2"));
+      await press("Home", "Backspace");
+      await settle();
+      expect(host.text).toBe("One\n\nTwo\n");
     });
 
     it("ticks a checkbox with the mouse", async () => {

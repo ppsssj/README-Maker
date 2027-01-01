@@ -1,6 +1,6 @@
 import * as path from "path";
 import * as vscode from "vscode";
-import { minimalEdit, ReadmeBlock } from "./markdown";
+import { type EditedBlock, minimalEdit } from "./markdown";
 import { DocumentSync } from "./sync";
 import { getEditorHtml } from "./webview";
 
@@ -103,7 +103,7 @@ class ReadmeWysiwygEditorProvider implements vscode.CustomTextEditorProvider {
 
     /** Works out the new file text, telling the user when an edit cannot be written safely. */
     const resolveEdit = (message: EditorMessage): string | undefined => {
-      const result = sync.resolve(message.revision, (message.blocks ?? []).filter(isReadmeBlock), getText(document));
+      const result = sync.resolve(message.revision, (message.blocks ?? []).filter(isEditedBlock), getText(document));
 
       if (result.status === "ok") {
         void webviewPanel.webview.postMessage({ type: "saveState", blocked: false });
@@ -353,9 +353,10 @@ function getImageExtension(fileName: string, dataUrl: string): string {
 
 function sanitizeFileName(value: string): string {
   const sanitized = value
+    .normalize("NFC")
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9-_]+/g, "-")
+    .replace(/[^\p{L}\p{N}_-]+/gu, "-")
     .replace(/-+/g, "-")
     .replace(/^-|-$/g, "");
 
@@ -413,11 +414,8 @@ function isImageImportMessage(value: unknown): value is {
     typeof message.dataUrl === "string";
 }
 
-function isReadmeBlock(value: unknown): value is ReadmeBlock {
-  if (typeof value !== "object" || value === null) {
-    return false;
-  }
-
-  const block = value as Partial<ReadmeBlock>;
-  return typeof block.id === "string" && typeof block.type === "string";
+function isEditedBlock(value: unknown): value is EditedBlock {
+  const block = value as { id?: unknown; type?: unknown; source?: unknown } | null;
+  return typeof block?.id === "string" &&
+    (block.type === "same" || (block.type === "markdown" && typeof block.source === "string"));
 }

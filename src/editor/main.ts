@@ -15,8 +15,9 @@ import { NodeSelection, Plugin, Selection, TextSelection, type Transaction } fro
 import { Decoration, DecorationSet, EditorView } from "@milkdown/kit/prose/view";
 import { $nodeSchema, $prose, $view } from "@milkdown/kit/utils";
 import { align } from "./align";
-import { Codec, SourceBlock } from "./codec";
-import { currentBlock, insertElement, moveBlock } from "./commands";
+import type { Block, EditedBlock } from "../markdown";
+import { Codec } from "./codec";
+import { currentBlock, headingToText, insertElement, leaveBlock, moveBlock } from "./commands";
 import { BlockHandle, completeUrl, SelectionBar, SlashMenu } from "./menus";
 import { t } from "./text";
 import { CodeView, ImageView, ProtectedView, ViewTools } from "./views";
@@ -53,16 +54,10 @@ const notice = document.getElementById("notice") as HTMLElement;
 
 // --- Writing ---------------------------------------------------------------
 
-interface OutgoingBlock {
-  id: string;
-  type: "same" | "markdown";
-  source?: string;
-}
-
-function readBlocks(): OutgoingBlock[] {
+function readBlocks(): EditedBlock[] {
   const children = childrenOf(view.state.doc);
 
-  return align(children, baseline.map((entry) => entry.node)).flatMap((match, index): OutgoingBlock[] => {
+  return align(children, baseline.map((entry) => entry.node)).flatMap((match, index): EditedBlock[] => {
     const before = match.index < 0 ? undefined : baseline[match.index];
     if (before && match.same) {
       return [{ id: before.id, type: "same" }];
@@ -90,7 +85,7 @@ function queueSync(): void {
 }
 
 /** Blocks to write, or undefined when nothing would change in the file. */
-function takeEdit(): OutgoingBlock[] | undefined {
+function takeEdit(): EditedBlock[] | undefined {
   window.clearTimeout(syncTimer);
   // Picks up input the browser has shown but the editor has not been told about yet.
   (view as unknown as { domObserver: { flush(): void } }).domObserver.flush();
@@ -120,7 +115,7 @@ function flush(): boolean {
 
 interface DocumentMessage {
   revision: number;
-  blocks: SourceBlock[];
+  blocks: Block[];
   documentBase: string;
   rootBase: string;
   history?: boolean;
@@ -296,7 +291,9 @@ function placeImage(blockId: string, src: string): void {
   const alt = src.replace(/^.*\//, "").replace(/\.[^.]*$/, "");
   const image = schema.nodes.image.create({ src, alt });
   const $at = doc.resolve(at);
-  if ($at.parent.inlineContent && !$at.parent.type.spec.code && $at.parent.content.size > 0) {
+  const insideText = $at.parentOffset > 0 && $at.parentOffset < $at.parent.content.size;
+  const nested = $at.depth > 1;
+  if ($at.parent.inlineContent && !$at.parent.type.spec.code && $at.parent.content.size > 0 && (insideText || nested)) {
     view.dispatch(view.state.tr.insert(at, image));
   } else {
     view.dispatch(view.state.tr.setSelection(Selection.near($at)));
@@ -363,6 +360,13 @@ const behaviour = new Plugin({
       }
       if (event.altKey && !event.ctrlKey && !event.metaKey && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
         moveBlock(view, currentBlock(view), event.key === "ArrowUp" ? -1 : 1);
+        return true;
+      }
+      if (!event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey &&
+        (event.key === "ArrowDown" || event.key === "Enter") && leaveBlock(view, event.key)) {
+        return true;
+      }
+      if (event.key === "Backspace" && !event.ctrlKey && !event.metaKey && headingToText(view)) {
         return true;
       }
       // Hangul keyboards report a letter of their own in event.key, so the key code decides.

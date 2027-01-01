@@ -188,3 +188,39 @@ export function removeTableColumn(view: EditorView): void {
     }
   }
 }
+
+/**
+ * Gives a way out of blocks that swallow Enter or end the document: down from the
+ * last line of a code block or table, and Enter or down on a selected card or image.
+ */
+export function leaveBlock(view: EditorView, key: string): boolean {
+  const { selection, doc, schema } = view.state;
+  const index = selection.$from.index(0);
+  const last = index === doc.childCount - 1;
+  const onBlock = selection instanceof NodeSelection && selection.node.isBlock;
+  const name = doc.child(index).type.name;
+
+  if (key === "Enter" ? !onBlock : !last || !(onBlock || name === "code_block" || name === "table")) {
+    return false;
+  }
+  if (!onBlock && (!selection.empty || !view.endOfTextblock("down") || !onLastRow(view))) {
+    return false;
+  }
+  const at = blockPosition(view, index + 1);
+  const tr = view.state.tr.insert(at, schema.nodes.paragraph.create());
+  view.dispatch(tr.setSelection(TextSelection.create(tr.doc, at + 1)).scrollIntoView());
+  return true;
+}
+
+function onLastRow(view: EditorView): boolean {
+  const { $from } = view.state.selection;
+  const block = $from.node(1);
+  return block.type.name !== "table" || $from.index(1) === block.childCount - 1;
+}
+
+/** Backspace at the start of a heading makes it plain text, before it joins the block above. */
+export function headingToText(view: EditorView): boolean {
+  const { selection, schema } = view.state;
+  return selection.empty && selection.$from.parentOffset === 0 && selection.$from.parent.type === schema.nodes.heading &&
+    run(view, setBlockType(schema.nodes.paragraph));
+}

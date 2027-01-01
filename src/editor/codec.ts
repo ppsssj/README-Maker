@@ -3,16 +3,7 @@ import { parserCtx, schemaCtx, serializerCtx } from "@milkdown/kit/core";
 import { Fragment, type Node } from "@milkdown/kit/prose/model";
 import { micromark } from "micromark";
 import { gfm, gfmHtml } from "micromark-extension-gfm";
-
-/** A block of the file as the extension sees it: an id and the exact text it covers. */
-export interface SourceBlock {
-  id: string;
-  source: string;
-  /** Kinds the editor never turns into editable content, such as HTML or front matter. */
-  protected: boolean;
-  label: string;
-  pinned?: boolean;
-}
+import type { Block } from "../markdown";
 
 /** Inline HTML that reads fine as a small tag inside editable text. */
 const QUIET_HTML = /^<\/?(?:br|kbd|sub|sup|b|i|em|strong|code|ins|del|mark)\b[^>]*>$/i;
@@ -46,23 +37,29 @@ function meaning(markdown: string): string {
  */
 export class Codec {
   private cache = new Map<string, Node>();
-  private definitions = "";
+  private definitions = new Map<string, string>();
+  private definitionText = "";
 
   public constructor(private readonly ctx: Ctx) {}
 
   /** Link references and footnotes live in other blocks, but decide how this one reads. */
-  public setDefinitions(blocks: SourceBlock[]): void {
-    const definitions = blocks
-      .filter((block) => /^ {0,3}\[[^\]]+\]:/.test(block.source))
-      .map((block) => block.source)
-      .join("\n\n");
-    if (definitions !== this.definitions) {
-      this.definitions = definitions;
-      this.cache.clear();
+  public setDefinitions(blocks: Block[]): void {
+    const text = blocks.filter((block) => DEFINITION.test(block.source)).map((block) => block.source).join("\n");
+    if (text === this.definitionText) {
+      return;
     }
+    this.definitionText = text;
+    this.cache.clear();
+    this.definitions.clear();
+    text.split(/\n(?= {0,3}\[[^\]]+\]:)/).forEach((definition) => {
+      const label = DEFINITION.exec(definition)?.[1];
+      if (label && !this.definitions.has(normalize(label))) {
+        this.definitions.set(normalize(label), definition);
+      }
+    });
   }
 
-  public toNode(block: SourceBlock): Node {
+  public toNode(block: Block): Node {
     const key = `${block.protected}:${block.pinned ?? false}:${block.label}:${block.source}`;
     let node = this.cache.get(key);
     if (!node) {
@@ -101,17 +98,20 @@ export class Codec {
   }
 
   public sameMeaning(left: string, right: string): boolean {
-    return left === right || meaning(this.withDefinitions(left)) === meaning(this.withDefinitions(right));
+    if (left === right) {
+      return true;
+    }
+    const definitions = this.definitionsFor(`${left}\n${right}`);
+    return meaning(left + definitions) === meaning(right + definitions);
   }
 
   public preview(source: string): string {
-    return renderHtml(this.withDefinitions(source));
+    return renderHtml(source + this.definitionsFor(source));
   }
 
   private parse(source: string): Node | undefined {
     try {
-      // Alone first: definitions are only added when the block may refer to one.
-      const node = this.parseOne(this.definitions && source.includes("[") ? this.withDefinitions(source) : source);
+      const node = this.parseOne(source + this.definitionsFor(source));
       if (!node || hasLoudHtml(node)) {
         return undefined;
       }
@@ -139,7 +139,7 @@ export class Codec {
     return this.ctx.get(serializerCtx)(doc).replace(/^\n+|\s+$/g, "");
   }
 
-  private protect(block: SourceBlock): Node {
+  private protect(block: Block): Node {
     return this.ctx.get(schemaCtx).nodes.protected.create({
       source: block.source,
       label: block.label,
@@ -147,9 +147,30 @@ export class Codec {
     });
   }
 
-  private withDefinitions(source: string): string {
-    return this.definitions ? `${source}\n\n${this.definitions}` : source;
+  /** The definitions a text refers to, and those they refer to in turn. */
+  private definitionsFor(source: string): string {
+    const found = new Set<string>();
+    const search = (text: string): void => {
+      for (const match of text.matchAll(/\[((?:[^[\]\\]|\\.)+)\]/g)) {
+        const label = normalize(match[1]);
+        const definition = this.definitions.get(label);
+        if (definition && !found.has(definition)) {
+          found.add(definition);
+          search(definition);
+        }
+      }
+    };
+    if (this.definitions.size) {
+      search(source);
+    }
+    return found.size ? `\n\n${[...found].join("\n\n")}` : "";
   }
+}
+
+const DEFINITION = /^ {0,3}\[([^\]]+)\]:/;
+
+function normalize(label: string): string {
+  return label.trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 const ENCODED = /&#x[\dA-F]+;/i;
