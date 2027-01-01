@@ -14,5 +14,5 @@ scripts/**
 assets/logo3.png
 docs/**
 README_KO.md
-README_MAKER_README_KO.md
 .gitattributes
+.gitignore

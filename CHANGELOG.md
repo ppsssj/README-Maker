@@ -1,28 +1,34 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
 
-### Experiment: visual editor (branch `experiment/milkdown-editor`)
+The editor has been rebuilt. You now write on the page itself, the way it will look on GitHub.
 
-- The editor is now built on Milkdown. Text looks the way it will on GitHub, without Markdown symbols.
-- Enter goes on to the next paragraph. `/` or the + button adds lists, tables, images and more.
-- A bar over selected text makes it bold, italic, struck through, code or a link.
-- Nested lists, checklists, quotes and tables are edited in place. HTML is shown rendered, with its source one click away.
+### Added
+
+- Write without Markdown symbols: `Enter` starts the next paragraph, and `/` or the + button adds headings, lists, tables, images, code and more.
+- Select text for bold, italic, strikethrough, code and links.
+- Edit tables, nested lists, checklists and quotes in place.
+- Paste or drop images. They are copied to an `assets` folder next to the file.
+- HTML is shown as a page, with its source one click away.
 - Buttons in the title bar switch between the editor and the Markdown source.
-
-### Fixed
-
-- Editing one block no longer rewrites the rest of the file. Nested lists, code inside lists, indented and `~~~` code, underlined headings, line breaks and other Markdown are kept as written.
-- Typing right before the file changes elsewhere no longer loses the typed text.
-- Saving right after typing, or while composing Korean text, includes the last input.
-- Typing right after select all no longer loses the first letters.
-- Undo right after typing takes back only the last input instead of dropping it with a warning.
-- Code that contains ``` no longer breaks out of its code block.
-- An empty file can be started with one click. The box that said "drop it here" did not accept drops.
-- Level 5 and 6 headings show their real level.
+- Drag blocks or press `Alt+↑` and `Alt+↓` to move them.
+- Editor menus in English and Korean.
 
 ### Changed
 
-- Markdown that the editor cannot edit as a block is shown as a protected card with an **Edit Markdown** option.
-- Toolbar items can be clicked, not only dragged. The new block goes below the one being edited.
-- Numbered lists are edited as lists.
+- Saving writes back only the blocks you edited. The rest of the file keeps its original text.
+- Markdown that cannot be edited in place is kept as written and can be edited as source.
+
+### Fixed
+
+- Typing right before the file changes elsewhere no longer loses text.
+- Saving right after typing, or while composing Korean text, includes the last input.
+- Typing right after select all no longer loses the first letters.
+- Undo right after typing takes back only the last input.
+- Code that contains ``` no longer breaks out of its code block.
+- Level 5 and 6 headings show their real level.
+
+## 0.0.2
+
+- Block-based editor that opens with `Ctrl+Shift+V`.
