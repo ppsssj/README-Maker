@@ -540,7 +540,7 @@ function listen(): void {
 
   window.addEventListener("blur", () => { flush(); });
   window.addEventListener("focus", () => { bar.update(); });
-  view.dom.addEventListener("focus", () => { handle.rest(); });
+  view.dom.addEventListener("focus", () => { handle.rest(false); });
   view.dom.addEventListener("blur", () => {
     slash.close();
     window.setTimeout(() => { bar.update(); handle.rest(); });

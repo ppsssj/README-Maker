@@ -284,7 +284,7 @@ describe.skipIf(!CHROME)("editor page", () => {
 
     it("adds a block below from the + button without typing into the text", async () => {
       await open("One\n\nTwo\n");
-      await paragraph().hover();
+      await click(paragraph());
       await page.getByRole("button", { name: "Add below" }).click();
       await settle();
       expect(host.text).toBe("One\n\nTwo\n");
