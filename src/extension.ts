@@ -22,6 +22,21 @@ export function activate(context: vscode.ExtensionContext): void {
     })
   );
 
+  context.subscriptions.push(
+    vscode.commands.registerCommand("readmeMaker.showEditor", (uri?: vscode.Uri) => {
+      const target = uri ?? vscode.window.activeTextEditor?.document.uri;
+      if (target) {
+        void vscode.commands.executeCommand("vscode.openWith", target, ReadmeWysiwygEditorProvider.viewType);
+      }
+    }),
+    vscode.commands.registerCommand("readmeMaker.showSource", () => {
+      ReadmeWysiwygEditorProvider.active?.showSource();
+    }),
+    vscode.commands.registerCommand("readmeMaker.showPreview", () => {
+      ReadmeWysiwygEditorProvider.active?.showPreview();
+    })
+  );
+
   context.subscriptions.push(ReadmeWysiwygEditorProvider.register(context));
 }
 
@@ -29,6 +44,9 @@ export function deactivate(): void {}
 
 class ReadmeWysiwygEditorProvider implements vscode.CustomTextEditorProvider {
   public static readonly viewType = "readmeMaker.wysiwygReadme";
+
+  /** The editor tab in front, for the buttons in the title bar. */
+  public static active: { showSource(): void; showPreview(): void } | undefined;
 
   public static register(context: vscode.ExtensionContext): vscode.Disposable {
     const provider = new ReadmeWysiwygEditorProvider();
@@ -47,29 +65,41 @@ class ReadmeWysiwygEditorProvider implements vscode.CustomTextEditorProvider {
   ): Promise<void> {
     const resourceRoot = vscode.workspace.getWorkspaceFolder(document.uri)?.uri ?? vscode.Uri.file(path.dirname(document.uri.fsPath));
     const extensionRoot = vscode.Uri.file(path.resolve(__dirname, ".."));
-    const logoUri = webviewPanel.webview.asWebviewUri(vscode.Uri.joinPath(extensionRoot, "assets", "logo3.png")).toString();
 
     webviewPanel.webview.options = {
       enableScripts: true,
       localResourceRoots: [resourceRoot, extensionRoot]
     };
 
-    webviewPanel.webview.html = getEditorHtml(webviewPanel.webview, logoUri);
+    webviewPanel.webview.html = getEditorHtml(webviewPanel.webview, extensionRoot);
 
     const sync = new DocumentSync(getText(document));
     let messageQueue: Promise<void> = Promise.resolve();
     let nextFlushId = 1;
     const pendingFlushes = new Map<number, (message: EditorMessage | undefined) => void>();
 
-    const updateWebview = (): void => {
-      const { revision, blocks } = sync.open(getText(document));
+    const folderUrl = (folder: vscode.Uri): string => `${webviewPanel.webview.asWebviewUri(folder).toString().replace(/\/$/, "")}/`;
+    const updateWebview = (history = false): void => {
       void webviewPanel.webview.postMessage({
         type: "setDocument",
-        fileName: path.basename(document.uri.fsPath),
-        revision,
-        blocks: withPreviewUrls(blocks, document, webviewPanel.webview)
+        ...sync.open(getText(document)),
+        documentBase: folderUrl(vscode.Uri.file(path.dirname(document.uri.fsPath))),
+        rootBase: folderUrl(resourceRoot),
+        history
       });
     };
+
+    const controls = {
+      showSource: (): void => { void webviewPanel.webview.postMessage({ type: "whereAmI" }); },
+      showPreview: (): void => { void vscode.commands.executeCommand("markdown.showPreviewToSide", document.uri); }
+    };
+    const trackActive = (): void => {
+      if (webviewPanel.active) {
+        ReadmeWysiwygEditorProvider.active = controls;
+      }
+    };
+    trackActive();
+    webviewPanel.onDidChangeViewState(trackActive);
 
     /** Works out the new file text, telling the user when an edit cannot be written safely. */
     const resolveEdit = (message: EditorMessage): string | undefined => {
@@ -122,7 +152,7 @@ class ReadmeWysiwygEditorProvider implements vscode.CustomTextEditorProvider {
       }
 
       if (!sync.isOwnChange(getText(event.document))) {
-        updateWebview();
+        updateWebview(event.reason !== undefined);
       }
     });
 
@@ -201,7 +231,9 @@ class ReadmeWysiwygEditorProvider implements vscode.CustomTextEditorProvider {
       if (message.type === "openSource") {
         const line = sync.lineOf(message.blockId);
         const selection = line === undefined ? undefined : new vscode.Range(line, 0, line, 0);
-        await vscode.window.showTextDocument(document, { viewColumn: vscode.ViewColumn.One, selection });
+        await vscode.commands.executeCommand("vscode.openWith", document.uri, "default", {
+          viewColumn: webviewPanel.viewColumn, selection
+        });
         return;
       }
 
@@ -210,8 +242,8 @@ class ReadmeWysiwygEditorProvider implements vscode.CustomTextEditorProvider {
         return;
       }
 
-      if (message.type === "openPreview") {
-        await vscode.commands.executeCommand("markdown.showPreviewToSide", document.uri);
+      if (message.type === "openLink" && /^(?:https?|mailto):/i.test(message.url ?? "")) {
+        await vscode.env.openExternal(vscode.Uri.parse(message.url ?? ""));
       }
     };
 
@@ -232,6 +264,9 @@ class ReadmeWysiwygEditorProvider implements vscode.CustomTextEditorProvider {
     });
 
     webviewPanel.onDidDispose(() => {
+      if (ReadmeWysiwygEditorProvider.active === controls) {
+        ReadmeWysiwygEditorProvider.active = undefined;
+      }
       changeDocumentSubscription.dispose();
       willSaveSubscription.dispose();
       messageSubscription.dispose();
@@ -247,6 +282,7 @@ interface EditorMessage {
   requestId?: number;
   pending?: boolean;
   blockId?: string;
+  url?: string;
 }
 
 const FLUSH_TIMEOUT_MS = 500;
@@ -273,46 +309,6 @@ function toDocumentEdit(
   };
   const text = document.eol === vscode.EndOfLine.CRLF ? edit.text.replace(/\n/g, "\r\n") : edit.text;
   return { range: new vscode.Range(position(edit.start), position(edit.end)), text };
-}
-
-function withPreviewUrls(
-  blocks: ReadmeBlock[],
-  document: vscode.TextDocument,
-  webview: vscode.Webview
-): ReadmeBlock[] {
-  return blocks.map((block) => {
-    if (block.type !== "image") {
-      return block;
-    }
-
-    const previewUrl = resolvePreviewUrl(block.url, document, webview);
-    return previewUrl ? { ...block, previewUrl } : block;
-  });
-}
-
-function resolvePreviewUrl(
-  imageUrl: string | undefined,
-  document: vscode.TextDocument,
-  webview: vscode.Webview
-): string | undefined {
-  const value = (imageUrl ?? "").trim();
-  if (!value) {
-    return undefined;
-  }
-
-  if (/^(https?:|data:)/i.test(value)) {
-    return value;
-  }
-
-  if (/^file:/i.test(value)) {
-    return webview.asWebviewUri(vscode.Uri.parse(value)).toString();
-  }
-
-  const filePath = path.isAbsolute(value)
-    ? value
-    : path.resolve(path.dirname(document.uri.fsPath), value);
-
-  return webview.asWebviewUri(vscode.Uri.file(filePath)).toString();
 }
 
 async function importImageAsset(

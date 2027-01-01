@@ -1,5 +1,16 @@
 import { composeDocument, mergeTexts, ParsedDocument, parseDocument, ReadmeBlock } from "./markdown";
 
+/** What the editor needs to show a block: its exact text, and whether it may be edited visually. */
+export interface SourceView {
+  id: string;
+  source: string;
+  protected: boolean;
+  label: string;
+  pinned?: boolean;
+}
+
+const NEVER_EDITED = new Set(["HTML", "Link references", "Footnote", "Front matter", "Indented code"]);
+
 export type ResolveResult =
   | { status: "ok"; text: string }
   /** The edit would damage blocks the user did not touch. */
@@ -32,13 +43,19 @@ export class DocumentSync {
     this.expected = text;
   }
 
-  public open(text: string): { revision: number; blocks: ReadmeBlock[] } {
+  public open(text: string): { revision: number; blocks: SourceView[] } {
     this.current += 1;
     this.expected = text;
     const document = parseDocument(text, `r${this.current}`);
     this.revisions.set(this.current, { document, written: text });
     this.revisions.delete(this.current - KEPT_REVISIONS);
-    return { revision: this.current, blocks: document.blocks.map((entry) => entry.block) };
+    return { revision: this.current, blocks: document.blocks.map(({ block, source }) => ({
+      id: block.id,
+      source,
+      protected: NEVER_EDITED.has(block.label ?? ""),
+      label: block.label ?? "Markdown",
+      ...(block.pinned ? { pinned: true } : {})
+    })) };
   }
 
   public resolve(revision: number | undefined, blocks: ReadmeBlock[], currentText: string): ResolveResult {

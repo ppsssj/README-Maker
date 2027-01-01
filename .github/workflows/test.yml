@@ -3,7 +3,7 @@ name: Test
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, "experiment/**"]
 
 permissions:
   contents: read
@@ -31,6 +31,23 @@ jobs:
       - name: Real VS Code (Windows)
         if: runner.os == 'Windows'
         run: npm run test:vscode
+      - name: Comparison kit opens both versions (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          git fetch origin fix/source-preserving-save
+          node scripts/compare/build.mjs FETCH_HEAD "$env:RUNNER_TEMP/kit with space"
+          $env:VSCODE_CLI = (Get-ChildItem .vscode-test -Recurse -Filter code.cmd | Select-Object -First 1).FullName
+          foreach ($name in "current", "next") {
+            cmd /c "`"$env:RUNNER_TEMP\kit with space\open-$name.cmd`""
+            if ($LASTEXITCODE) { throw "open-$name.cmd failed" }
+            Start-Sleep 15
+            $installed = & $env:VSCODE_CLI --user-data-dir "$env:TEMP\readme-maker-$name\user" --extensions-dir "$env:TEMP\readme-maker-$name\extensions" --list-extensions
+            if ("$installed" -notmatch "readme-maker") { throw "extension missing in $name" }
+            $windows = Get-CimInstance Win32_Process | Where-Object { $_.Name -like "Code*.exe" -and $_.CommandLine -match "readme-maker-$name" }
+            if (-not $windows) { throw "no VS Code window for $name" }
+            "ok - open-$name.cmd: $(@($windows).Count) processes, $installed"
+          }
       - uses: actions/upload-artifact@v4
         if: failure()
         with:

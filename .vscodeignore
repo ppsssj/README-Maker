@@ -10,3 +10,5 @@ test/**
 tmp-webview-script.js
 assets/logo.png
 assets/logo1.png
+
+scripts/**

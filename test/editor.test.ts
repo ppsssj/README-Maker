@@ -1,4 +1,5 @@
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Module from "node:module";
 import { buildSync } from "esbuild";
@@ -28,9 +29,9 @@ const host = {
     const offset = (p: Position) => lines.slice(0, p.line).join(eol).length + (p.line ? eol.length : 0) + p.character;
     this.set(this.text.slice(0, offset(range.start)) + text + this.text.slice(offset(range.end)));
   },
-  set(text: string) {
+  set(text: string, reason?: number) {
     this.text = text;
-    this.onChange.forEach((listener) => listener({ document, contentChanges: [{}] }));
+    this.onChange.forEach((listener) => listener({ document, contentChanges: [{}], reason }));
   },
   async save() {
     const waits: Array<Promise<Array<{ range: Range; text: string }>>> = [];
@@ -47,24 +48,25 @@ const subscribe = (list: Listener[]) => (listener: Listener) => {
   return { dispose: () => list.splice(list.indexOf(listener), 1) };
 };
 const vscode = {
-  EndOfLine: { LF: 1, CRLF: 2 }, ViewColumn: { One: 1, Beside: -2 }, Position, Range,
+  EndOfLine: { LF: 1, CRLF: 2 }, ViewColumn: { One: 1, Beside: -2 }, TextDocumentChangeReason: { Undo: 1, Redo: 2 }, Position, Range,
   TextEdit: { replace: (range: Range, text: string) => ({ range, text }) },
   WorkspaceEdit: class { range!: Range; text!: string; replace(_: unknown, range: Range, text: string) { this.range = range; this.text = text; } },
   Uri: { file: uri, joinPath: (base: any, ...parts: string[]) => uri(join(base.fsPath, ...parts)), parse: uri },
   commands: { registerCommand: () => ({}), executeCommand: async (name: string) => { host.commands.push(`${name}: ${host.text}`); } },
-  env: { clipboard: { writeText: async (text: string) => { host.clipboard = text; } } },
+  env: { language: "en", openExternal: async () => true, clipboard: { writeText: async (text: string) => { host.clipboard = text; } } },
   window: {
     registerCustomEditorProvider: (_: string, provider: unknown) => { host.provider = provider; return {}; },
     setStatusBarMessage: () => undefined, showErrorMessage: async () => undefined,
     showWarningMessage: async (text: string, action: string) => { host.warnings.push(text); return action; }
   },
   workspace: {
-    getWorkspaceFolder: () => undefined,
+    getWorkspaceFolder: () => undefined, getConfiguration: () => ({ get: (_: string, value: unknown) => value }),
     onDidChangeTextDocument: subscribe(host.onChange), onWillSaveTextDocument: subscribe(host.onSave),
     applyEdit: async (edit: any) => { host.edits.push(edit); host.replace(edit.range, edit.text); return true; }
   }
 };
 
+const out = mkdtempSync(join(tmpdir(), "readme-maker-"));
 let browser: Browser;
 let page: Page;
 
@@ -79,205 +81,323 @@ async function open(text: string, eol = 1): Promise<void> {
     (window as any).acquireVsCodeApi = () => ({ postMessage: (message: unknown) => (window as any).__post(message) });
   });
   const webview = {
-    html: "", options: {}, cspSource: "", asWebviewUri: (value: unknown) => value,
+    html: "", options: {}, cspSource: "", asWebviewUri: (value: any) => `http://editor.test${value.fsPath.replace(/^[A-Z]:|\\/g, (part: string) => part === "\\" ? "/" : "")}`,
     onDidReceiveMessage: (listener: Listener) => { receive = listener; return { dispose: () => undefined }; },
     postMessage: (message: unknown) => page.evaluate((value) => window.postMessage(value, "*"), message)
   };
-  await host.provider.resolveCustomTextEditor(document, { webview, onDidDispose: () => undefined });
-  await page.route("http://editor.test/", (route) => route.fulfill({
-    contentType: "text/html",
-    body: webview.html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, "")
-  }));
+  await host.provider.resolveCustomTextEditor(document, { webview, active: true, onDidChangeViewState: () => undefined, onDidDispose: () => undefined });
+  await page.route("http://editor.test/**", (route) => {
+    const name = new URL(route.request().url()).pathname.split("/").pop();
+    if (!name) {
+      return route.fulfill({
+        contentType: "text/html; charset=utf-8",
+        body: webview.html.replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, "")
+      });
+    }
+    return name.startsWith("editor.")
+      ? route.fulfill({ contentType: name.endsWith("js") ? "text/javascript; charset=utf-8" : "text/css", path: join(out, name) })
+      : route.abort();
+  });
   await page.goto("http://editor.test/");
-  await page.locator(".block, .empty-state").first().waitFor();
+  await page.waitForFunction(() => !document.body.classList.contains("loading"));
 }
 
-const typeAtEnd = async (selector: string, text: string, nth = 0): Promise<void> => {
-  await page.locator(selector).nth(nth).click();
-  await page.keyboard.press("Control+End");
+const paragraph = (nth = 0) => page.locator(".ProseMirror > p").nth(nth);
+const typeAtEnd = async (target: ReturnType<typeof paragraph>, text: string): Promise<void> => {
+  await click(target);
+  await page.keyboard.press("End");
   await page.keyboard.type(text);
 };
+/** ProseMirror restores the caret of a click for a few milliseconds, faster than anyone presses a key. */
+const click = async (target: ReturnType<typeof paragraph>, options = {}): Promise<void> => {
+  await target.click(options);
+  await page.waitForTimeout(250);
+};
 const settle = () => page.waitForTimeout(300);
+const press = async (...keys: string[]): Promise<void> => {
+  for (const key of keys) {
+    await page.keyboard.press(key);
+  }
+};
 
 describe.skipIf(!CHROME)("editor page", () => {
   beforeAll(async () => {
-    const out = buildSync({ entryPoints: [join(__dirname, "../src/extension.ts")], bundle: true, write: false,
+    buildSync({ entryPoints: [join(__dirname, "../src/editor/main.ts")], bundle: true, platform: "browser",
+      format: "iife", target: "chrome120", outfile: join(out, "editor.js") });
+    const code = buildSync({ entryPoints: [join(__dirname, "../src/extension.ts")], bundle: true, write: false,
       platform: "node", format: "cjs", external: ["vscode"] }).outputFiles[0].text;
     const module = { exports: {} as any };
     const require = Module.createRequire(__filename);
-    new Function("require", "module", "exports", "__dirname", out)((id: string) => id === "vscode" ? vscode : require(id), module, module.exports, join(__dirname, "../out"));
+    new Function("require", "module", "exports", "__dirname", code)(
+      (id: string) => id === "vscode" ? vscode : require(id), module, module.exports, join(__dirname, "../out"));
     module.exports.activate({ subscriptions: [] });
     browser = await chromium.launch({ executablePath: CHROME, args: ["--no-sandbox"] });
   });
   afterEach(() => page?.close());
   afterAll(() => browser?.close());
 
-  it("does not change a file by opening it", async () => {
-    await open(Object.values(CASES).join("\n\nText\n\n"));
-    await settle();
-    expect(host.edits).toHaveLength(0);
+  const everything = Object.values(CASES).join("\n\nText\n\n");
+
+  describe("the file", () => {
+    it("is not changed by opening it", async () => {
+      await open(everything);
+      await settle();
+      expect(host.edits).toHaveLength(0);
+    });
+
+    it("changes only where something was typed", async () => {
+      await open(`# Title\n\n${everything}\n`);
+      await page.locator(".ProseMirror h1").first().click();
+      await press("End");
+      await page.keyboard.type("!");
+      await settle();
+      expect(host.text).toBe(`# Title!\n\n${everything}\n`);
+      expect(host.edits.at(-1)!.text).toBe("!");
+    });
+
+    for (const [name, source] of Object.entries(CASES)) {
+      it(`keeps ${name} when the text around it is edited`, async () => {
+        await open(`Intro\n\n${source}\n\nOutro\n`);
+        await typeAtEnd(paragraph(), "!");
+        await typeAtEnd(page.locator(".ProseMirror > p").last(), "?");
+        await settle();
+        expect(host.text).toBe(`Intro!\n\n${source}\n\nOutro?\n`);
+      });
+    }
+
+    it("keeps the other lines of a list as they were written", async () => {
+      await open("*   one\n*   two *x*\n\n    + deep\n*   three\n");
+      await typeAtEnd(page.locator("li p").first(), "!");
+      await settle();
+      expect(host.text).toContain("two *x*\n\n    + deep\n*   three\n");
+      expect(host.text).toMatch(/^\*\s+one!\n/);
+    });
+
+    it("keeps link references in an edited paragraph working", async () => {
+      await open("See [the docs][d].\n\n[d]: https://example.com\n");
+      await typeAtEnd(paragraph(), " ok");
+      await settle();
+      expect(host.text).toMatch(/^See \[the docs\](\[d\]|\(https:\/\/example\.com\))\. ok\n\n\[d\]: https:\/\/example\.com\n$/);
+    });
+
+    it("keeps CRLF line endings", async () => {
+      await open("# A\r\n\r\n- a\r\n  - b\r\n\r\nEnd\r\n", 2);
+      await typeAtEnd(paragraph(), "!");
+      await press("Enter");
+      await page.keyboard.type("x");
+      await settle();
+      expect(host.text).toBe("# A\r\n\r\n- a\r\n  - b\r\n\r\nEnd!\r\n\r\nx\r\n");
+    });
+
+    it("keeps the rest of real READMEs when one paragraph is edited", { timeout: 240_000 }, async () => {
+      const root = join(__dirname, "..", "node_modules");
+      const files = readdirSync(root, { recursive: true, encoding: "utf8" }).filter((file) => /readme\.md$/i.test(file));
+      const step = Math.ceil(files.length / 40);
+      for (const file of files.filter((_, index) => index % step === 0)) {
+        const text = readFileSync(join(root, file), "utf8").replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
+        await open(text);
+        if (await paragraph().count()) {
+          await click(paragraph(), { position: { x: 1, y: 8 } });
+          await press("Home");
+          await page.keyboard.type("QZQ");
+          await settle();
+          const at = host.text.indexOf("QZQ");
+          const tail = host.text.slice(host.text.indexOf("\n\n", at));
+          expect(text.endsWith(tail) && text.startsWith(host.text.slice(0, at)), file).toBe(true);
+        }
+        await page.close();
+      }
+    });
   });
 
-  it("changes only the heading that was typed in", async () => {
-    const rest = `\n\n${Object.values(CASES).join("\n\nText\n\n")}\n`;
-    await open(`# Title${rest}`);
-    await typeAtEnd(".editable.heading", "!");
-    await settle();
-    expect(host.text).toBe(`# Title!${rest}`);
-    expect(host.edits.at(-1)!.text).toBe("!");
+  describe("writing without Markdown", () => {
+    it("starts an empty file with a title and goes on with Enter", async () => {
+      await open("");
+      await page.keyboard.type("My project");
+      await press("Enter");
+      await page.keyboard.type("What it does.");
+      await settle();
+      expect(host.text).toBe("# My project\n\nWhat it does.\n");
+    });
+
+    it("adds a list, a nested item and a table from the / menu", async () => {
+      await open("# A\n");
+      await page.locator("h1").click();
+      await press("End", "Enter");
+      await page.keyboard.type("/bul");
+      await press("Enter");
+      await page.keyboard.type("one");
+      await press("Enter", "Tab");
+      await page.keyboard.type("two");
+      await press("Enter", "Enter", "Enter");
+      await page.keyboard.type("/table");
+      await press("Enter");
+      await page.keyboard.type("Name");
+      await press("Tab");
+      await page.keyboard.type("Use");
+      await settle();
+      expect(host.text).toMatch(/^# A\n\n- one\n {2}- two\n\n\| Name +\| Use +\|\n\| -+ +\| -+ +\|\n/);
+      expect(host.text).not.toContain("/");
+    });
+
+    it("makes selected text bold and links it", async () => {
+      await open("Read this\n");
+      await paragraph().dblclick({ position: { x: 50, y: 10 } });
+      await press("Control+B");
+      await page.getByRole("button", { name: /^Link/ }).click();
+      await page.keyboard.type("example.com/docs");
+      await press("Enter");
+      await settle();
+      expect(host.text).toBe("Read **[this](https://example.com/docs)**\n");
+    });
+
+    it("keeps Korean readable when bold text ends with punctuation", async () => {
+      await open("중요(필수)는 이것\n");
+      await click(paragraph());
+      await press("Home");
+      for (let i = 0; i < 6; i += 1) {
+        await press("Shift+ArrowRight");
+      }
+      await press("Control+B");
+      await settle();
+      expect(host.text).toBe("**중요(필수**)는 이것\n");
+    });
+
+    it("ticks a checkbox with the mouse", async () => {
+      await open("- [ ] a\n- [ ] b\n");
+      await page.locator("li").nth(1).click({ position: { x: 9, y: 12 } });
+      await settle();
+      expect(host.text).toBe("- [ ] a\n- [x] b\n");
+    });
+
+    it("moves a block with Alt+Up", async () => {
+      await open("One\n\n<div>x</div>\n\nTwo\n");
+      await click(paragraph(1));
+      await press("Alt+ArrowUp", "Alt+ArrowUp");
+      await settle();
+      expect(host.text).toBe("Two\n\nOne\n\n<div>x</div>\n");
+    });
+
+    it("writes Markdown characters typed as text so that they stay text", async () => {
+      await open("One\n\nTwo\n");
+      await typeAtEnd(paragraph(), " 2 * 3 * 4 <!-- [b] _c");
+      await settle();
+      const text = host.text;
+      await page.close();
+      await open(text);
+      expect(await page.locator(".ProseMirror > p").allInnerTexts()).toEqual(["One 2 * 3 * 4 <!-- [b] _c", "Two"]);
+    });
   });
 
-  it("keeps CRLF line endings", async () => {
-    await open("# A\r\n\r\n- a\r\n  - b\r\n\r\nEnd\r\n", 2);
-    await typeAtEnd(".editable.paragraph", "!");
-    await page.keyboard.press("Enter");
-    await page.keyboard.type("x");
-    await settle();
-    expect(host.text).toBe("# A\r\n\r\n- a\r\n  - b\r\n\r\nEnd!\r\nx\r\n");
+  describe("saving and changes elsewhere", () => {
+    it("keeps both the typed text and a change made elsewhere", async () => {
+      await open("One\n\nTwo\n");
+      await typeAtEnd(paragraph(), " typed");
+      host.set("One\n\nTwo\n\n\nOutside\n");
+      await settle();
+      expect(host.text).toBe("One typed\n\nTwo\n\n\nOutside\n");
+      await page.keyboard.type("?");
+      await settle();
+      expect(host.text).toBe("One typed?\n\nTwo\n\n\nOutside\n");
+    });
+
+    it("does not overwrite an outside change to the same text, and offers the typed version", async () => {
+      await open("One\n");
+      await typeAtEnd(paragraph(), " typed");
+      host.set("Uno\n");
+      await settle();
+      expect(host.text).toBe("Uno\n");
+      expect(host.warnings).toHaveLength(1);
+      expect(host.clipboard).toBe("One typed\n");
+    });
+
+    it("includes the last keystrokes when saving at once", async () => {
+      await open("One\n");
+      await typeAtEnd(paragraph(), " now");
+      expect(await host.save()).toBe("One now\n");
+    });
+
+    it("includes Korean text that is still being composed when saving", async () => {
+      await open("안녕\n");
+      await typeAtEnd(paragraph(), " ");
+      const session = await page.context().newCDPSession(page);
+      await session.send("Input.imeSetComposition", { text: "한", selectionStart: 1, selectionEnd: 1 });
+      expect(await host.save()).toBe("안녕 한\n");
+      await session.send("Input.insertText", { text: "한" });
+      await settle();
+      expect(host.text).toBe("안녕 한\n");
+    });
+
+    it("writes pending input before undo, and puts the caret where the text changed", async () => {
+      await open("One\n\nTwo\n");
+      host.commands.length = 0;
+      await typeAtEnd(paragraph(), " x");
+      await press("Control+Z");
+      await settle();
+      expect(host.commands).toEqual(["undo: One x\n\nTwo\n"]);
+      host.set("One\n\nTwo\n", 1);
+      await settle();
+      await page.keyboard.type("!");
+      await settle();
+      expect(host.text).toBe("One!\n\nTwo\n");
+    });
+
+    it("undoes an empty line, which the file does not know about, by itself", async () => {
+      await open("One\n");
+      host.commands.length = 0;
+      await typeAtEnd(paragraph(), "");
+      await press("Enter", "Control+Z");
+      await settle();
+      expect(host.commands).toEqual([]);
+      expect(await page.locator(".ProseMirror > p").count()).toBe(1);
+    });
+
+    it("keeps select all and bold from VS Code, which would run its own command", async () => {
+      await open("Title\n");
+      await page.evaluate(() => window.addEventListener("keydown", (event) => {
+        (window as any).__seen = [...((window as any).__seen ?? []), event.key];
+      }));
+      await click(paragraph());
+      await press("Control+A", "Control+B");
+      await settle();
+      expect(host.text).toBe("**Title**\n");
+      await press("Control+A");
+      await page.keyboard.type("x");
+      await settle();
+      expect(host.text).toBe("x\n");
+      expect(await page.evaluate(() => (window as any).__seen)).toEqual(["Control", "Control", "Control", "x"]);
+    });
   });
 
-  it("keeps both the typed text and a change made elsewhere", async () => {
-    await open("One\n\nTwo\n");
-    await typeAtEnd(".editable.paragraph", " typed");
-    host.set("One\n\nTwo\n\n\nOutside\n");
-    await settle();
-    expect(host.text).toBe("One typed\n\nTwo\n\n\nOutside\n");
-    expect(await page.locator(".editable.paragraph").allInnerTexts()).toEqual(["One typed", "Two", "Outside"]);
-    await page.keyboard.type("?");
-    await settle();
-    expect(host.text).toBe("One typed?\n\nTwo\n\n\nOutside\n");
-  });
+  describe("protected content", () => {
+    it("shows HTML as it will look and lets its source be edited", async () => {
+      await open('<h1 align="center">Hi</h1>\n\nEnd\n');
+      expect(await page.locator(".protected h1").innerText()).toBe("Hi");
+      await page.locator(".protected").hover();
+      await page.getByRole("button", { name: "Edit source" }).click();
+      await page.locator("textarea").fill('<h1 align="center">Hello</h1>');
+      await settle();
+      expect(host.text).toBe('<h1 align="center">Hello</h1>\n\nEnd\n');
+    });
 
-  it("does not overwrite an outside change to the same text, and offers the typed version", async () => {
-    await open("One\n");
-    await typeAtEnd(".editable.paragraph", " typed");
-    host.set("Uno\n");
-    await settle();
-    expect(host.text).toBe("Uno\n");
-    expect(host.warnings).toHaveLength(1);
-    expect(host.clipboard).toBe("One typed\n");
-  });
+    it("never runs scripts from the file", async () => {
+      await open('<div><img src="x" onerror="window.__bad = 1"><script>window.__bad = 1</script>ok</div>\n');
+      await settle();
+      expect(await page.evaluate(() => (window as any).__bad)).toBeUndefined();
+    });
 
-  it("includes the last keystrokes when saving at once", async () => {
-    await open("One\n");
-    await typeAtEnd(".editable.paragraph", " now");
-    expect(await host.save()).toBe("One now\n");
-    await settle();
-    expect(host.text).toBe("One now\n");
-  });
-
-  it("includes Korean text that is still being composed when saving", async () => {
-    await open("안녕\n");
-    await typeAtEnd(".editable.paragraph", " ");
-    const session = await page.context().newCDPSession(page);
-    await session.send("Input.imeSetComposition", { text: "한", selectionStart: 1, selectionEnd: 1 });
-    expect(await host.save()).toBe("안녕 한\n");
-    await session.send("Input.insertText", { text: "한" });
-    await settle();
-    expect(host.text).toBe("안녕 한\n");
-  });
-
-  it("follows undo made by VS Code", async () => {
-    await open("One\n");
-    await typeAtEnd(".editable.paragraph", "!");
-    await settle();
-    host.set("One\n");
-    await settle();
-    expect(await page.locator(".editable.paragraph").innerText()).toBe("One");
-    await page.keyboard.type("?");
-    await settle();
-    expect(host.text).toBe("One?\n");
-  });
-
-  it("handles select all itself, so VS Code does not select again over new input", async () => {
-    await open("Title\n");
-    await page.evaluate(() => window.addEventListener("keydown", (event) => { (window as any).__seen = [...((window as any).__seen ?? []), event.key]; }));
-    await page.locator(".editable.paragraph").click();
-    await page.keyboard.press("Control+A");
-    await page.keyboard.type("x");
-    await settle();
-    expect(host.text).toBe("x\n");
-    expect(await page.evaluate(() => (window as any).__seen)).toEqual(["Control", "x"]);
-  });
-
-  it("writes pending input before undo and redo", async () => {
-    await open("One\n");
-    host.commands.length = 0;
-    await typeAtEnd(".editable.paragraph", " two");
-    await page.keyboard.press("Control+Z");
-    await settle();
-    expect(host.commands).toEqual(["undo: One two\n"]);
-  });
-
-  it("writes to the document while typing goes on without a pause", async () => {
-    await open("One\n");
-    await typeAtEnd(".editable.paragraph", "");
-    await page.keyboard.type("x".repeat(30), { delay: 60 });
-    expect(host.edits.length).toBeGreaterThan(0);
-  });
-
-  it("starts an empty file with one click, ready to type", async () => {
-    await open("");
-    await page.locator(".empty-state").getByRole("button", { name: "Heading" }).click();
-    await page.keyboard.type("My project");
-    await settle();
-    expect(host.text).toBe("# My project\n");
-  });
-
-  it("adds a block below the one being edited", async () => {
-    await open("One\n\nTwo\n");
-    await page.locator(".editable.paragraph").first().click();
-    await page.evaluate(() => (document.querySelector('.tool[data-tool-type="title"]') as HTMLElement).click());
-    await page.keyboard.type("Between");
-    await settle();
-    expect(host.text).toBe("One\n\n# Between\n\nTwo\n");
-  });
-
-  it("shows headings 5 and 6 at their real level", async () => {
-    await open("##### Five\n\n###### Six\n");
-    expect(await page.locator(".heading-level").nth(0).inputValue()).toBe("5");
-    expect(await page.locator(".heading-level").nth(1).inputValue()).toBe("6");
-  });
-
-  it("protects what it cannot edit, and lets its Markdown be edited", async () => {
-    await open("| a |\n|---|\n| 1 |\n\n- a\n  - b\n");
-    expect(await page.locator(".raw-label").allInnerTexts()).toEqual(["Table", "Nested list"]);
-    await page.getByRole("button", { name: "Edit Markdown" }).first().click();
-    await page.locator('textarea[data-field="source"]').fill("| a |\n|---|\n| 2 |");
-    await settle();
-    expect(host.text).toBe("| a |\n|---|\n| 2 |\n\n- a\n  - b\n");
-  });
-
-  it("holds back an unsafe edit, says so, and recovers", async () => {
-    await open("<div>x</div>\n\nEnd\n");
-    await page.getByRole("button", { name: "Edit Markdown" }).click();
-    await page.locator('textarea[data-field="source"]').fill("<!-- note");
-    await settle();
-    expect(host.text).toBe("<div>x</div>\n\nEnd\n");
-    expect(await page.locator("#notice").isVisible()).toBe(true);
-    await page.locator('textarea[data-field="source"]').fill("<!-- note -->");
-    await settle();
-    expect(host.text).toBe("<!-- note -->\n\nEnd\n");
-    expect(await page.locator("#notice").isVisible()).toBe(false);
-  });
-
-  it("keeps a blank first line of code", async () => {
-    await open("```\n\na\n```\n");
-    await typeAtEnd("textarea.code-editor", "b");
-    await settle();
-    expect(host.text).toBe("```\n\nab\n```\n");
-  });
-
-  it("moves and deletes blocks without touching the others", async () => {
-    await open("---\na: 1\n---\n\nOne\n\n- a\n  - b\n");
-    await page.locator('[data-action="moveUp"][data-index="1"]').click({ force: true });
-    await settle();
-    expect(host.edits).toHaveLength(0);
-    await page.locator('[data-action="moveDown"][data-index="1"]').click({ force: true });
-    await settle();
-    expect(host.text).toBe("---\na: 1\n---\n\n- a\n  - b\n\nOne\n");
-    await page.locator('[data-action="deleteBlock"][data-index="2"]').click({ force: true });
-    await settle();
-    expect(host.text).toBe("---\na: 1\n---\n\n- a\n  - b\n");
+    it("holds back an unsafe edit, says so, and recovers", async () => {
+      await open("<div>x</div>\n\nEnd\n");
+      await page.locator(".protected").hover();
+      await page.getByRole("button", { name: "Edit source" }).click();
+      await page.locator("textarea").fill("<!-- note");
+      await settle();
+      expect(host.text).toBe("<div>x</div>\n\nEnd\n");
+      expect(await page.locator("#notice").isVisible()).toBe(true);
+      await page.locator("textarea").fill("<!-- note -->");
+      await settle();
+      expect(host.text).toBe("<!-- note -->\n\nEnd\n");
+      expect(await page.locator("#notice").isVisible()).toBe(false);
+    });
   });
 });

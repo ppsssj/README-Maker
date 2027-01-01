@@ -38,6 +38,24 @@
       {
         "command": "readmeMaker.openWysiwyg",
         "title": "Readme Maker: Open WYSIWYG Preview"
+      },
+      {
+        "command": "readmeMaker.showEditor",
+        "title": "Edit with Readme Maker",
+        "category": "Readme Maker",
+        "icon": "$(edit)"
+      },
+      {
+        "command": "readmeMaker.showSource",
+        "title": "Show Markdown Source",
+        "category": "Readme Maker",
+        "icon": "$(code)"
+      },
+      {
+        "command": "readmeMaker.showPreview",
+        "title": "Open Preview to the Side",
+        "category": "Readme Maker",
+        "icon": "$(open-preview)"
       }
     ],
     "customEditors": [
@@ -59,24 +77,79 @@
         "mac": "cmd+shift+v",
         "when": "editorLangId == markdown"
       }
-    ]
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "readmeMaker.showEditor",
+          "when": "editorLangId == markdown && activeEditor == workbench.editors.files.textFileEditor",
+          "group": "navigation@-1"
+        },
+        {
+          "command": "readmeMaker.showSource",
+          "when": "activeCustomEditorId == readmeMaker.wysiwygReadme",
+          "group": "navigation@1"
+        },
+        {
+          "command": "readmeMaker.showPreview",
+          "when": "activeCustomEditorId == readmeMaker.wysiwygReadme",
+          "group": "navigation@2"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "readmeMaker.showEditor",
+          "when": "editorLangId == markdown"
+        },
+        {
+          "command": "readmeMaker.showSource",
+          "when": "activeCustomEditorId == readmeMaker.wysiwygReadme"
+        },
+        {
+          "command": "readmeMaker.showPreview",
+          "when": "activeCustomEditorId == readmeMaker.wysiwygReadme"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Readme Maker",
+      "properties": {
+        "readmeMaker.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "en",
+            "ko"
+          ],
+          "enumDescriptions": [
+            "Same as VS Code",
+            "English",
+            "한국어"
+          ],
+          "default": "auto",
+          "description": "Language of the editor menus. Applies to newly opened files."
+        }
+      }
+    }
   },
   "scripts": {
     "compile": "npm run lint && npm run bundle",
-    "bundle:base": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=out/extension.js",
-    "bundle": "npm run bundle:base -- --sourcemap",
-    "watch": "npm run bundle -- --watch",
+    "bundle": "npm run bundle:host -- --sourcemap && npm run bundle:editor",
     "lint": "tsc -p ./ --noEmit",
     "test": "vitest run",
-    "vscode:prepublish": "npm run lint && npm run bundle:base -- --minify",
-    "test:vscode": "npm run bundle && node test/vscode/run.mjs"
+    "vscode:prepublish": "npm run lint && npm run bundle:host -- --minify && npm run bundle:editor -- --minify",
+    "test:vscode": "npm run bundle && node test/vscode/run.mjs",
+    "bundle:host": "esbuild src/extension.ts --bundle --platform=node --format=cjs --target=node20 --external:vscode --outfile=out/extension.js",
+    "bundle:editor": "esbuild src/editor/main.ts --bundle --platform=browser --format=iife --target=chrome120 --outfile=out/editor.js"
   },
   "devDependencies": {
+    "@milkdown/kit": "^7.28.1",
     "@types/mdast": "^4.0.4",
     "@types/node": "^20.16.11",
     "@types/vscode": "^1.92.0",
     "@vscode/test-electron": "^3.1.0",
     "@vscode/vsce": "^4.1.1",
+    "dompurify": "^3.5.3",
     "esbuild": "^0.28.2",
     "mdast-util-from-markdown": "^2.1.0",
     "mdast-util-frontmatter": "^2.0.1",

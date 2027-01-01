@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Experiment: visual editor (branch `experiment/milkdown-editor`)
+
+- The editor is now built on Milkdown. Text looks the way it will on GitHub, without Markdown symbols.
+- Enter goes on to the next paragraph. `/` or the + button adds lists, tables, images and more.
+- A bar over selected text makes it bold, italic, struck through, code or a link.
+- Nested lists, checklists, quotes and tables are edited in place. HTML is shown rendered, with its source one click away.
+- Buttons in the title bar switch between the editor and the Markdown source.
+
 ### Fixed
 
 - Editing one block no longer rewrites the rest of the file. Nested lists, code inside lists, indented and `~~~` code, underlined headings, line breaks and other Markdown are kept as written.

@@ -19,7 +19,11 @@ export type ReadmeBlockType =
   | "code"
   | "image"
   | "divider"
-  | "raw";
+  | "raw"
+  /** A block the editor did not touch. Only its id is sent back. */
+  | "same"
+  /** A block the editor wrote, as Markdown in `source`. */
+  | "markdown";
 
 export interface ChecklistItem {
   checked: boolean;
@@ -86,6 +90,7 @@ export interface TextEditRange {
 }
 
 const ITEM_PREFIX = /^([ \t]*)([-*+]|\d{1,9}[.)])([ \t]+|$)/;
+const LIST_START = /^(?:[-*+]|\d{1,9}[.)])(?:[ \t]|$)/;
 const TASK_BOX = /^\[([ xX])\](?:[ \t]+|$)/;
 const HARD_BREAK = /( {2,}|\\)\n/;
 const SIMPLE_IMAGE = /^!\[((?:[^[\]\\]|\\.)*)\]\((?:<([^<>\n]*)>|([^\s()<>]*))((?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'))?)[ \t]*\)$/;
@@ -367,10 +372,13 @@ function write(original: ParsedDocument, blocks: ReadmeBlock[], options: WriteOp
 
   for (const block of blocks) {
     const known = used.has(block.id) ? undefined : byId.get(block.id);
-    const base = known && known.entry.block.type === block.type ? known : undefined;
+    const written = block.type === "same" || block.type === "markdown";
+    const base = known && (written || known.entry.block.type === block.type) ? known : undefined;
     used.add(block.id);
 
-    const changed = !base || !sameContent(base.entry.block, block);
+    const changed = !base || (block.type === "markdown"
+      ? block.source !== base.entry.source
+      : block.type !== "same" && !sameContent(base.entry.block, block));
     const source = changed ? writeBlock(block, base?.entry, options) : base.entry.source;
     if (source === "") {
       continue;
@@ -422,7 +430,11 @@ function keepsUntouchedBlocks(candidate: Candidate): boolean {
 }
 
 function isListLike(block: ReadmeBlock, entry?: SourceBlock): boolean {
+  if (block.type === "same" && entry) {
+    return isListLike(entry.block, entry);
+  }
   return block.type === "list" ||
+    (block.type === "markdown" && LIST_START.test(block.source ?? "")) ||
     block.type === "checklist" ||
     (block.type === "raw" && /list|Indented code|Footnote/i.test(entry?.block.label ?? ""));
 }
@@ -444,7 +456,7 @@ function sameContent(left: ReadmeBlock, right: ReadmeBlock): boolean {
     case "checklist":
       return JSON.stringify(left.checklistItems?.map((item) => [item.checked, item.text])) ===
         JSON.stringify(right.checklistItems?.map((item) => [item.checked, item.text]));
-    case "divider":
+    default:
       return true;
   }
 }
@@ -481,6 +493,14 @@ function writeBlock(block: ReadmeBlock, base: SourceBlock | undefined, options: 
 
     case "divider":
       return base?.source ?? "---";
+
+    case "same":
+      return "";
+
+    case "markdown": {
+      const source = (block.source ?? "").replace(/^(?:[ \t]*\n)+|\s+$/g, "");
+      return options.otherMarker && LIST_START.test(source) ? useOtherMarker(source) : source;
+    }
 
     case "raw":
       return (block.source ?? "").replace(/^(?:[ \t]*\n)+|\s+$/g, "");
@@ -593,6 +613,13 @@ function writeList(
       return before + indent + marker + gap + box + content;
     })
     .join("");
+}
+
+/** Changes the marker of the outer items only. Nested lines are indented, so they do not match. */
+function useOtherMarker(source: string): string {
+  return source
+    .replace(/^[-*+](?=[ \t]|$)/gm, (marker) => marker === "-" ? "*" : "-")
+    .replace(/^(\d{1,9})([.)])(?=[ \t]|$)/gm, (_, number: string, mark: string) => number + (mark === "." ? ")" : "."));
 }
 
 function writeCheck(source: SourceListItem | undefined): string {
